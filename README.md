@@ -1,0 +1,77 @@
+# China RVSM Flight Levels
+
+X-Plane 12 插件：当模拟机在中国飞行情报区内飞行时，自动显示《中国 RVSM 飞行高度层配备表》；显示当前真航向与气压高度，并高亮当前方向、高度对应的表格行。面板可拖动、可关闭，也可随时从菜单手动调出。
+
+![面板预览](docs/preview.png)
+
+## 功能
+
+- **自动显示**：进入中国九大飞行情报区（ZBPE 北京、ZLHW 兰州、ZWUQ 乌鲁木齐、ZPKM 昆明、ZGZU 广州、ZHWH 武汉、ZSHA 上海、ZYSH 沈阳、ZJSA 三亚）且离地高度大于 12 m 时，自动弹出面板。
+- **不打扰**：自动弹出后，如果手动关闭（右上角 × 或菜单），本次进入中国空域期间不再自动弹出；离开中国空域后状态重置，下次进入会再次自动显示。手动打开的面板在离开时不会被自动关闭。
+- **手动调用**：菜单 Plugins → 中国 RVSM 高度层表（显示/隐藏），或把命令 ChinaRVSM/toggle 绑定到键盘快捷键。
+- **实时高亮**：按真航向选择 000°–179° 或 180°–359° 列并高亮列头；气压高度与当前方向某一配备层相差不超过 150 m 时，高亮该行。若当前高度不是该方向的配备层（例如西向飞行却在 10700 m），不会误高亮。
+- **面板信息**：真航向、气压高度（米/英尺）、适用航线角范围、当前 FIR 代码、AUTO/MANUAL 状态。
+- 完全离线：高度层与 FIR 边界均已编译进插件，贴图随插件附带。
+
+## 高度层数据
+
+数据来自中国民用航空局咨询通告 **AC-91-FS-2017-007R1《缩小垂直间隔（RVSM）空域的运行要求》附件 3**：
+
+- 航线角 000°–179°：22 层，14900 m / 48900 ft 至 900 m / 3000 ft；
+- 航线角 180°–359°：23 层，15500 m / 50900 ft 至 600 m / 2000 ft；
+- 8900–12500 m 为 RVSM 空域（FL291–FL411），12500 m 以上按 600 m 间隔；
+- 英尺值为通告中的官方换算值，包含 41100、43000 等非整千值，未做二次取整；
+- 通告表注：管制员以米制发布高度层指令，机组按表换算英制高度层飞行。本插件仅用于模拟飞行参考。
+
+## 空域数据
+
+- 中国 AIP **ENR 2.1.1**（飞行情报区水平范围）与 **ENR 2.1.2**（中国飞行情报区图），EFF 2023-12-27 / 2024-12-10；
+- FIR 边界中的国界段使用 Natural Earth 1:10m 国界数据补全，并简化为 0.01° 多边形，仅供离线位置判定；
+- 香港（VHHK）与台北（RCAA）FIR 使用英尺制运行，不属于中国米制 RVSM 空域，未纳入自动判定；因此港澳台及境外不会触发自动显示；
+- 数据仅用于模拟飞行，不得用于真实导航。
+
+## 构建与安装
+
+要求：macOS、Xcode Command Line Tools、X-Plane 12，以及 X-Plane SDK（默认放在仓库同级的 ../sdk/SDK）。
+
+```bash
+./build.sh                 # 编译 + 离线逻辑测试 + 安装
+INSTALL=0 ./build.sh       # 只编译和测试
+XP_ROOT="/path/to/X-Plane 12" ./build.sh
+XP_SDK="/path/to/SDK" ./build.sh
+```
+
+默认安装到：
+
+```
+<X-Plane 12>/Resources/plugins/ChinaRVSM/
+├── mac.xpl
+└── data/
+    ├── table.png
+    └── ascii.png
+```
+
+启动 X-Plane 后插件自动加载。若 X-Plane 提示插件未签名，可在 macOS“隐私与安全性”中允许，或对 mac.xpl 执行 codesign --force --sign - mac.xpl。
+
+## 开发
+
+- src/plugin.cpp：窗口、OpenGL 绘制、数据读取、自动状态机粘合；
+- src/airspace.cpp/.h + airspace_data.h：9 个 FIR 多边形的点在多边形内判定；
+- src/state.h：与 X-Plane 解耦的自动显示状态机；
+- src/rvsm_table_data.h：高度层数据；
+- src/ascii_font_data.h + data/ascii.png：ASCII/度数符号图集，用于绘制动态文字；
+- tools/gen_assets.py：生成 table.png、ascii.png 与两个头文件（需 macOS 系统中文字体）；
+- tools/gen_airspace.py：从 FIR 边界数据生成 airspace_data.h；
+- tools/preview_panel.py：离线合成面板预览；
+- tests/test_logic.cpp：FIR 判定与自动状态机测试。
+
+## 已知限制
+
+- 使用真航向近似真航线角，未计入风偏；表格本身按航线角编排。
+- 气压高度来自 X-Plane 的 sim/flightmodel2/position/pressure_altitude，与座舱高度表设定有关。
+- 自动显示条件是“在中国 FIR 内且离地”，不额外限制在 RVSM 高度带内；低空时表格同样可用。
+- FIR 边界为简化多边形，边界附近（约 1 km 量级）可能有判定误差。
+
+## License
+
+MIT，见 LICENSE。AIP 数据版权归中国民用航空局；Natural Earth 数据为公有领域。
