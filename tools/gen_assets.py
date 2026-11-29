@@ -155,18 +155,23 @@ for cy in (348, 405):
 # checkbox labels (the boxes themselves are drawn live)
 sd.text((px(320), px(438)), "自动切换 QNH/STD", font=cjk(10), fill=TEXT,
         anchor="lm")
-sd.text((px(380), px(468)), "0 = 任意高度/关闭 · 步长 300 m", font=cjk(9),
+sd.text((px(380), px(458)), "0 = 任意高度/关闭 · 步长 300 m", font=cjk(9),
         fill=(120, 140, 160, 255), anchor="mm")
 
-sd.text((px(180), px(501)), "起降机场 ICAO", font=cjk(9),
+sd.text((px(180), px(488)), "起飞机场 ICAO", font=cjk(9),
         fill=MUTED, anchor="lm")
-sd.rounded_rectangle([px(300), px(484), px(460), px(518)], radius=px(6),
+sd.rounded_rectangle([px(300), px(474), px(460), px(502)], radius=px(6),
+                     fill=(14, 24, 36, 255), outline=(60, 84, 108, 255),
+                     width=px(1.2))
+sd.text((px(180), px(540)), "降落机场 ICAO", font=cjk(9),
+        fill=MUTED, anchor="lm")
+sd.rounded_rectangle([px(300), px(526), px(460), px(554)], radius=px(6),
                      fill=(14, 24, 36, 255), outline=(60, 84, 108, 255),
                      width=px(1.2))
 
-sd.rounded_rectangle([px(300), px(590), px(460), px(634)], radius=px(8),
+sd.rounded_rectangle([px(300), px(592), px(460), px(636)], radius=px(8),
                      fill=(24, 40, 58, 255), outline=ACCENT, width=px(1.2))
-sd.text((px(380), px(612)), "完成", font=cjk(12.5, True), fill=TEXT,
+sd.text((px(380), px(614)), "完成", font=cjk(12.5, True), fill=TEXT,
          anchor="mm")
 
 # close button of the settings card

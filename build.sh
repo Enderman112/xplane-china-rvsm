@@ -23,6 +23,7 @@ echo "== compiling plugin =="
   -mmacosx-version-min=12.0 -arch arm64 -arch x86_64 \
   -I "$SDK/CHeaders/XPLM" -I "$ROOT/src" \
   -F "$XP_ROOT/Resources/plugins" -framework XPLM -framework OpenGL \
+  -framework CoreFoundation \
   "$ROOT/src/plugin.cpp" "$ROOT/src/airspace.cpp" \
   -o "$OUT"
 
