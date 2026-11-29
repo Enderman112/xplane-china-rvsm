@@ -42,6 +42,7 @@
 // data/table.png; only live values are drawn here.
 
 static const float kAccent[3] = {53 / 255.0f, 195 / 255.0f, 232 / 255.0f};
+static const float kAmber[3] = {255 / 255.0f, 200 / 255.0f, 87 / 255.0f};
 static const float kBg[3] = {14 / 255.0f, 22 / 255.0f, 33 / 255.0f};
 
 struct Texture {
@@ -53,8 +54,15 @@ struct Texture {
 static XPLMWindowID gWindow = nullptr;
 static XPLMFlightLoopID gFlightLoop = nullptr;
 static XPLMMenuID gMenu = nullptr;
-static int gMenuItem = -1;
+static XPLMMenuID gSubMenu = nullptr;
+static int gMenuParentItem = -1;
 static XPLMCommandRef gCommand = nullptr;
+static XPLMCommandRef gSettingsCommand = nullptr;
+
+static const int kMenuItemToggle = 0;
+static const int kMenuItemSettings = 1;
+static int gToggleItemTag = 1;
+static int gSettingsItemTag = 2;
 
 static bool gVisible = false;
 
@@ -71,9 +79,28 @@ static int gDragDY = 0;
 static RvsmAutoState gAuto;
 static const FirInfo* gFir = nullptr;
 static float gHeading = 0.0f;
-static double gAltFt = 0.0;
+static float gTrack = 0.0f;
+static bool gTrackValid = false;
+static float gGroundSpeed = 0.0f;
+static double gPressureAltFt = 0.0;
+static double gCockpitAltFt = 0.0;
+static double gDisplayAltFt = 0.0;
+static bool gAltUseCockpit = false;
+static double gSelAltFt = 0.0;
+static int gAutoPopupM = 0;
+static int gTransAltM = 3000;
+static int gTransLvlM = 3600;
+static bool gAltSourceAuto = true;
+static bool gSettingsOpen = false;
 static bool gAirborne = false;
 static bool gStdPressure = true;
+
+// Level-compliance result of the last update, used by the title-bar warning.
+static bool gInBand = false;
+static bool gHasUp = false;
+static bool gHasDown = false;
+static int gUpM = 0, gUpDiff = 0;
+static int gDownM = 0, gDownDiff = 0;
 
 // The panel is authored in a fixed 760x690 "UI" space. When the user resizes
 // the window, the whole layout is uniformly scaled and letterboxed.
@@ -97,19 +124,27 @@ static int gHiH = 0;
 static int gHiDir = 0;
 static int gHiRow = 0;
 static bool gHiRowOn = false;
+static int gHiSelRow = 0;
+static bool gHiSelOn = false;
 static bool gHiDirty = true;
 static bool gHiInit = false;
 
 static Texture gTableTex;
 static Texture gFontTex;
+static Texture gSettingsTex;
 static bool gTexturesTried = false;
 
 static XPLMDataRef drLat = nullptr;
 static XPLMDataRef drLon = nullptr;
 static XPLMDataRef drHeading = nullptr;
+static XPLMDataRef drTrack = nullptr;
+static XPLMDataRef drGroundTrack = nullptr;
+static XPLMDataRef drGroundSpeed = nullptr;
 static XPLMDataRef drAlt = nullptr;
 static XPLMDataRef drCockpitAlt = nullptr;
 static XPLMDataRef drStdPressure = nullptr;
+static XPLMDataRef drSelAlt = nullptr;
+static XPLMDataRef drSelAltHold = nullptr;
 static XPLMDataRef drAgl = nullptr;
 static XPLMDataRef drOnGround = nullptr;
 static XPLMDataRef drPaused = nullptr;
@@ -135,11 +170,12 @@ static void ensureTextures() {
         const unsigned char* data;
         unsigned int size;
     };
-    const Item items[2] = {
+    const Item items[3] = {
         {&gTableTex, "table", kTablePng, kTablePngSize},
         {&gFontTex, "ascii", kAsciiPng, kAsciiPngSize},
+        {&gSettingsTex, "settings", kSettingsPng, kSettingsPngSize},
     };
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         int w = 0, h = 0, n = 0;
         unsigned char* px = stbi_load_from_memory(
             items[i].data, (int)items[i].size, &w, &h, &n, 4);
@@ -221,24 +257,8 @@ static void hiFill(int x, int y, int w, int h,
     }
 }
 
-static void computeHighlight(int& dir, int& row, bool& rowHighlight) {
-    dir = (gHeading >= 0.0f && gHeading < 180.0f) ? 0 : 1;
-    row = 0;
-    rowHighlight = false;
-    const RvsmLevel* levels = dir == 0 ? kEastLevels : kWestLevels;
-    const int count = dir == 0 ? 22 : 23;
-    if (gAltFt > 0.0) {
-        const double meters = gAltFt * 0.3048;
-        double best = 1e9;
-        for (int i = 0; i < count; ++i) {
-            const double diff = std::fabs((double)levels[i].meters - meters);
-            if (diff < best) { best = diff; row = i; }
-        }
-        rowHighlight = best <= 150.0;
-    }
-}
-
-static void buildHighlightPixels(int dir, int row, bool rowHighlight) {
+static void buildHighlightPixels(int dir, int row, bool rowHighlight,
+                                 int selRow, bool selHighlight) {
     if (gHiW == 0) {
         gHiW = kUiW * kHiScale;
         gHiH = kUiH * kHiScale;
@@ -261,28 +281,93 @@ static void buildHighlightPixels(int dir, int row, bool rowHighlight) {
         hiFill(col - 6, y, 4, kRowH - 1, 49, 165, 196, 255);
         hiFill(col + 1, y, kColW - 2, 1, 53, 195, 232, 179);
     }
+    if (selHighlight) {
+        const int y = kTableTop + selRow * kRowH;
+        hiFill(col + 1, y, kColW - 2, 1, 255, 200, 87, 230);
+        hiFill(col + 1, y + kRowH - 1, kColW - 2, 1, 255, 200, 87, 150);
+        hiFill(col + kColW - 3, y, 2, kRowH, 255, 200, 87, 210);
+    }
     gHiDirty = true;
 }
 
 static void updateHighlight() {
-    int dir = 0, row = 0;
+    const bool hasAlt = gPressureAltFt > 0.0;
+    const double meters = hasAlt ? gPressureAltFt * 0.3048 : 0.0;
+    float course = gTrackValid ? gTrack : gHeading;
+    if (!std::isfinite(course)) course = 0.0f;
+    while (course < 0.0f) course += 360.0f;
+    while (course >= 360.0f) course -= 360.0f;
+
+    const int dir = (course >= 0.0f && course < 180.0f) ? 0 : 1;
+    const RvsmLevel* levels = dir == 0 ? kEastLevels : kWestLevels;
+    const int count = dir == 0 ? 22 : 23;
+
+    int row = 0;
     bool rowHighlight = false;
-    computeHighlight(dir, row, rowHighlight);
+    if (hasAlt) {
+        double best = 1e9;
+        for (int i = 0; i < count; ++i) {
+            const double diff = std::fabs((double)levels[i].meters - meters);
+            if (diff < best) { best = diff; row = i; }
+        }
+        rowHighlight = best <= 150.0;
+    }
+
+    gInBand = hasAlt && meters >= 8900.0 && meters <= 12500.0;
+    gHasUp = gHasDown = false;
+    gUpM = gDownM = gUpDiff = gDownDiff = 0;
+    if (hasAlt) {
+        for (int i = 0; i < count; ++i) {
+            const int levelM = levels[i].meters;
+            if ((double)levelM >= meters - 0.5 &&
+                (!gHasUp || levelM < gUpM)) {
+                gHasUp = true;
+                gUpM = levelM;
+                gUpDiff = (int)std::lround((double)levelM - meters);
+                if (gUpDiff < 0) gUpDiff = 0;
+            }
+            if ((double)levelM <= meters + 0.5 &&
+                (!gHasDown || levelM > gDownM)) {
+                gHasDown = true;
+                gDownM = levelM;
+                gDownDiff = (int)std::lround(meters - (double)levelM);
+                if (gDownDiff < 0) gDownDiff = 0;
+            }
+        }
+    }
+
+    int selRow = 0;
+    bool selHighlight = false;
+    if (gSelAltFt > 0.0) {
+        const double selMeters = gSelAltFt * 0.3048;
+        double best = 1e9;
+        for (int i = 0; i < count; ++i) {
+            const double diff = std::fabs((double)levels[i].meters - selMeters);
+            if (diff < best) { best = diff; selRow = i; }
+        }
+        selHighlight = best <= 150.0;
+    }
+
     if (gHiInit && dir == gHiDir && row == gHiRow &&
-        rowHighlight == gHiRowOn) {
+        rowHighlight == gHiRowOn && selRow == gHiSelRow &&
+        selHighlight == gHiSelOn) {
         return;
     }
-    buildHighlightPixels(dir, row, rowHighlight);
+    buildHighlightPixels(dir, row, rowHighlight, selRow, selHighlight);
     gHiDir = dir;
     gHiRow = row;
     gHiRowOn = rowHighlight;
+    gHiSelRow = selRow;
+    gHiSelOn = selHighlight;
     gHiInit = true;
 
-    char dbg[160];
+    char dbg[224];
     std::snprintf(dbg, sizeof(dbg),
-                  "highlight dir=%d heading=%.1f altFt=%.1f row=%d on=%d",
-                  dir, (double)gHeading, gAltFt, row,
-                  rowHighlight ? 1 : 0);
+                  "highlight dir=%d hdg=%.1f trk=%.1f altFt=%.1f "
+                  "row=%d on=%d selFt=%.1f selRow=%d selOn=%d",
+                  dir, (double)gHeading, (double)gTrack,
+                  gPressureAltFt, row, rowHighlight ? 1 : 0,
+                  gSelAltFt, selRow, selHighlight ? 1 : 0);
     logLine(dbg);
 }
 
@@ -416,8 +501,8 @@ static int rightClickCallback(XPLMWindowID window, int x, int y,
                               XPLMMouseStatus status, void* refcon);
 
 static void updateMenuCheck() {
-    if (gMenu && gMenuItem >= 0) {
-        XPLMCheckMenuItem(gMenu, gMenuItem,
+    if (gSubMenu) {
+        XPLMCheckMenuItem(gSubMenu, kMenuItemToggle,
                           gVisible ? xplm_Menu_Checked : xplm_Menu_Unchecked);
     }
 }
@@ -425,6 +510,7 @@ static void updateMenuCheck() {
 static void setPanelVisible(bool visible) {
     if (!gWindow) return;
     gVisible = visible;
+    if (!visible) gSettingsOpen = false;
     XPLMSetWindowIsVisible(gWindow, visible ? 1 : 0);
     updateMenuCheck();
 }
@@ -511,11 +597,159 @@ static void toggleUser() {
     }
 }
 
+static void configPath(char* out, size_t size) {
+    char system[1024] = {0};
+    XPLMGetSystemPath(system);
+    std::string base(system);
+    if (!base.empty() && base.back() != '/' && base.back() != '\\') {
+        base += '/';
+    }
+    std::snprintf(out, size, "%sOutput/preferences/ChinaRVSM.cfg",
+                  base.c_str());
+}
+
+static void loadConfig() {
+    char path[1200];
+    configPath(path, sizeof(path));
+    FILE* f = std::fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    while (std::fgets(line, sizeof(line), f)) {
+        int value = 0;
+        if (std::sscanf(line, "auto_popup_m=%d", &value) == 1) {
+            gAutoPopupM = std::max(0, std::min(value, 12500));
+            gAutoPopupM = (gAutoPopupM / 300) * 300;
+        } else if (std::sscanf(line, "trans_alt_m=%d", &value) == 1) {
+            gTransAltM = std::max(0, std::min(value, 12500));
+            gTransAltM = (gTransAltM / 300) * 300;
+        } else if (std::sscanf(line, "trans_lvl_m=%d", &value) == 1) {
+            gTransLvlM = std::max(0, std::min(value, 15500));
+            gTransLvlM = (gTransLvlM / 300) * 300;
+        } else if (std::sscanf(line, "alt_source_auto=%d", &value) == 1) {
+            gAltSourceAuto = value != 0;
+        }
+    }
+    std::fclose(f);
+    if (gTransAltM > 0 && gTransLvlM > 0 &&
+        gTransLvlM <= gTransAltM) {
+        gTransLvlM = std::min(gTransAltM + 300, 15500);
+    }
+}
+
+static void saveConfig() {
+    char path[1200];
+    configPath(path, sizeof(path));
+    FILE* f = std::fopen(path, "w");
+    if (!f) {
+        logLine("could not save settings");
+        return;
+    }
+    std::fprintf(f, "auto_popup_m=%d\ntrans_alt_m=%d\ntrans_lvl_m=%d\n"
+                    "alt_source_auto=%d\n",
+                 gAutoPopupM, gTransAltM, gTransLvlM,
+                 gAltSourceAuto ? 1 : 0);
+    std::fclose(f);
+}
+
+static void adjustAutoPopup(int delta) {
+    gAutoPopupM = std::max(0, std::min(gAutoPopupM + delta, 12500));
+    gAutoPopupM = (gAutoPopupM / 300) * 300;
+    saveConfig();
+    char dbg[96];
+    std::snprintf(dbg, sizeof(dbg), "auto popup threshold=%d m", gAutoPopupM);
+    logLine(dbg);
+}
+
+static void adjustTransAlt(int delta) {
+    gTransAltM = std::max(0, std::min(gTransAltM + delta, 12500));
+    gTransAltM = (gTransAltM / 300) * 300;
+    if (gTransAltM > 0 && gTransLvlM > 0 && gTransAltM >= gTransLvlM) {
+        gTransLvlM = std::min(gTransAltM + 300, 15500);
+    }
+    saveConfig();
+    char dbg[96];
+    std::snprintf(dbg, sizeof(dbg), "transition TA=%d m TL=%d m",
+                  gTransAltM, gTransLvlM);
+    logLine(dbg);
+}
+
+static void adjustTransLvl(int delta) {
+    gTransLvlM = std::max(0, std::min(gTransLvlM + delta, 15500));
+    gTransLvlM = (gTransLvlM / 300) * 300;
+    if (gTransLvlM > 0 && gTransAltM > 0 &&
+        gTransLvlM <= gTransAltM) {
+        gTransLvlM = std::min(gTransAltM + 300, 15500);
+    }
+    saveConfig();
+    char dbg[96];
+    std::snprintf(dbg, sizeof(dbg), "transition TA=%d m TL=%d m",
+                  gTransAltM, gTransLvlM);
+    logLine(dbg);
+}
+
+static void toggleAltSourceAuto() {
+    gAltSourceAuto = !gAltSourceAuto;
+    saveConfig();
+    logLine(gAltSourceAuto ? "altitude auto switch=on"
+                           : "altitude auto switch=off");
+}
+
+static void setSettingsOpen(bool open) {
+    if (open && !gVisible) {
+        setPanelVisible(true);
+        rvsmOnUserShow(gAuto);
+    }
+    gSettingsOpen = open;
+}
+
 // ---------------------------------------------------------------------------
 // Drawing
 
+static void drawPanelTexture(const Texture& tex) {
+    if (!tex.id) return;
+    const float x0 = gOffX;
+    const float x1 = gOffX + (float)kUiW * gScale;
+    const float yTop = gWinH - gOffY;
+    const float yBot = gWinH - (gOffY + (float)kUiH * gScale);
+    XPLMSetGraphicsState(0, 1, 0, 0, 1, 0, 0);
+    XPLMBindTexture2d((int)tex.id, 0);
+    glEnable(GL_TEXTURE_2D);
+    glColor4f(1, 1, 1, 1);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glBegin(GL_QUADS);
+    glTexCoord2f(0, 0); glVertex2f(x0, yTop);
+    glTexCoord2f(1, 0); glVertex2f(x1, yTop);
+    glTexCoord2f(1, 1); glVertex2f(x1, yBot);
+    glTexCoord2f(0, 1); glVertex2f(x0, yBot);
+    glEnd();
+    glDisable(GL_TEXTURE_2D);
+}
+
 static void drawOverlay() {
     if (!gVisible) return;
+
+    if (gSettingsOpen) {
+        drawPanelTexture(gSettingsTex);
+        char val[32];
+        std::snprintf(val, sizeof(val), "%d m", gAutoPopupM);
+        const float vw = textWidth(val, 24.0f);
+        text((float)kUiW * 0.5f - vw * 0.5f, 268.0f, 24.0f,
+             1.0f, 1.0f, 1.0f, 1.0f, val);
+
+        std::snprintf(val, sizeof(val), "%d m", gTransAltM);
+        text(380.0f - textWidth(val, 12.0f) * 0.5f, 348.0f, 12.0f,
+             1.0f, 1.0f, 1.0f, 1.0f, val);
+        std::snprintf(val, sizeof(val), "%d m", gTransLvlM);
+        text(380.0f - textWidth(val, 12.0f) * 0.5f, 405.0f, 12.0f,
+             1.0f, 1.0f, 1.0f, 1.0f, val);
+
+        text(300.0f, 438.0f, 11.0f,
+             gAltSourceAuto ? kAccent[0] : 0.5f,
+             gAltSourceAuto ? kAccent[1] : 0.58f,
+             gAltSourceAuto ? kAccent[2] : 0.66f, 1.0f,
+             gAltSourceAuto ? "[x]" : "[ ]");
+        return;
+    }
 
     const int dir = gHiDir;
 
@@ -538,24 +772,69 @@ static void drawOverlay() {
              0.85f, 0.93f, 1.0f, 1.0f, plus);
     }
 
+    // Level-compliance warning in the spare title-bar space.
+    if (gPressureAltFt > 0.0 && !gHiRowOn) {
+        char warn[160];
+        const long meters = std::lround(gPressureAltFt * 0.3048);
+        if (gInBand) {
+            int n = std::snprintf(warn, sizeof(warn), "! NOT %s %ldm",
+                                  dir == 0 ? "EAST" : "WEST", meters);
+            if (gHasUp && n > 0 && n < (int)sizeof(warn)) {
+                n += std::snprintf(warn + n, sizeof(warn) - (size_t)n,
+                                   " UP%d+%d", gUpM, gUpDiff);
+            }
+            if (gHasDown && n > 0 && n < (int)sizeof(warn)) {
+                std::snprintf(warn + n, sizeof(warn) - (size_t)n,
+                              " DN%d-%d", gDownM, gDownDiff);
+            }
+        } else {
+            std::snprintf(warn, sizeof(warn),
+                          "OUTSIDE RVSM 8900-12500m");
+        }
+        text(300.0f, 18.0f, 9.0f,
+             gInBand ? kAmber[0] : 0.62f,
+             gInBand ? kAmber[1] : 0.72f,
+             gInBand ? kAmber[2] : 0.78f, 1.0f, warn);
+    }
+
     char buf[64];
     int hdg = (int)std::lround(gHeading) % 360;
     if (hdg < 0) hdg += 360;
     std::snprintf(buf, sizeof(buf), "%03d\u00b0", hdg);
-    text(88.0f, 74.0f, 12.5f,
+    text(82.0f, 74.0f, 12.5f,
          gHiRowOn ? kAccent[0] : 1.0f,
          gHiRowOn ? kAccent[1] : 1.0f,
          gHiRowOn ? kAccent[2] : 1.0f, 1.0f, buf);
 
-    const long altM = std::lround(gAltFt * 0.3048 / 10.0) * 10;
-    const long altFt = std::lround(gAltFt / 10.0) * 10;
-    std::snprintf(buf, sizeof(buf), "%ld m / %ld ft", altM, altFt);
-    text(252.0f, 74.0f, 12.5f, 1, 1, 1, 1, buf);
-    text(410.0f, 74.0f, 9.0f, 0.62f, 0.72f, 0.78f, 1.0f,
-         gStdPressure ? "STD" : "QNH");
+    int trk = (int)std::lround(gTrack) % 360;
+    if (trk < 0) trk += 360;
+    if (gTrackValid) {
+        std::snprintf(buf, sizeof(buf), "%03d\u00b0", trk);
+        text(192.0f, 74.0f, 12.5f, kAccent[0], kAccent[1], kAccent[2],
+             1.0f, buf);
+    } else {
+        text(192.0f, 74.0f, 12.5f, 0.62f, 0.72f, 0.78f, 1.0f, "--");
+    }
 
-    text(512.0f, 74.0f, 11.5f, 0.90f, 0.95f, 1.0f, 1.0f,
+    const long altM = std::lround(gDisplayAltFt * 0.3048 / 10.0) * 10;
+    const long altFt = std::lround(gDisplayAltFt / 10.0) * 10;
+    std::snprintf(buf, sizeof(buf), "%ld m / %ld ft", altM, altFt);
+    text(300.0f, 74.0f, 12.5f, 1, 1, 1, 1, buf);
+    text(448.0f, 74.0f, 8.5f,
+         gAltUseCockpit ? kAmber[0] : 0.62f,
+         gAltUseCockpit ? kAmber[1] : 0.72f,
+         gAltUseCockpit ? kAmber[2] : 0.78f, 1.0f,
+         gAltUseCockpit ? "[QNH]" : "[STD]");
+
+    text(532.0f, 74.0f, 11.5f, 0.90f, 0.95f, 1.0f, 1.0f,
          dir == 0 ? "000\u00b0-179\u00b0" : "180\u00b0-359\u00b0");
+
+    if (gSelAltFt > 0.0) {
+        const long selFt = std::lround(gSelAltFt / 10.0) * 10;
+        std::snprintf(buf, sizeof(buf), "SEL %ld ft", selFt);
+        text(400.0f, 660.0f, 9.0f, kAmber[0], kAmber[1], kAmber[2],
+             1.0f, buf);
+    }
 
     std::snprintf(buf, sizeof(buf), "FIR %s \u00b7 %s",
                   gFir ? gFir->code : "--",
@@ -648,6 +927,62 @@ static int mouseCallback(XPLMWindowID /*window*/, int x, int y,
         const float dy = uy - cy;
         return dx * dx + dy * dy <= r * r;
     };
+
+    if (gSettingsOpen) {
+        if (status == xplm_MouseDown) {
+            // The main close button stays available above the settings card.
+            if (nearButton((float)(kUiW - 25), 18.0f, 16.0f)) {
+                setPanelVisible(false);
+                rvsmOnUserHide(gAuto);
+                return 1;
+            }
+            if (nearButton(666.0f, 18.0f, 14.0f) ||
+                nearButton(586.0f, 185.0f, 16.0f) ||
+                (ux >= 290.0f && ux <= 470.0f &&
+                 uy >= 525.0f && uy <= 580.0f) ||
+                ux < 150.0f || ux > 610.0f ||
+                uy < 150.0f || uy > 610.0f) {
+                setSettingsOpen(false);
+                return 1;
+            }
+            if (nearButton(250.0f, 268.0f, 26.0f)) {
+                adjustAutoPopup(-300);
+                return 1;
+            }
+            if (nearButton(510.0f, 268.0f, 26.0f)) {
+                adjustAutoPopup(300);
+                return 1;
+            }
+            if (nearButton(300.0f, 348.0f, 18.0f)) {
+                adjustTransAlt(-300);
+                return 1;
+            }
+            if (nearButton(460.0f, 348.0f, 18.0f)) {
+                adjustTransAlt(300);
+                return 1;
+            }
+            if (nearButton(300.0f, 405.0f, 18.0f)) {
+                adjustTransLvl(-300);
+                return 1;
+            }
+            if (nearButton(460.0f, 405.0f, 18.0f)) {
+                adjustTransLvl(300);
+                return 1;
+            }
+            if (ux >= 290.0f && ux <= 500.0f &&
+                uy >= 425.0f && uy <= 452.0f) {
+                toggleAltSourceAuto();
+                return 1;
+            }
+        }
+        return inPanel ? 1 : 0;
+    }
+
+    if (status == xplm_MouseDown &&
+        nearButton((float)kUiW - 94.0f, 18.0f, 13.0f)) {
+        setSettingsOpen(true);
+        return 1;
+    }
     if (status == xplm_MouseDown &&
         nearButton((float)kUiW - 70.0f, 18.0f, 11.0f)) {
         applyZoom(0.9f);
@@ -665,6 +1000,18 @@ static int mouseCallback(XPLMWindowID /*window*/, int x, int y,
     if (status == xplm_MouseDown && cdx * cdx + cdy * cdy <= 16 * 16) {
         setPanelVisible(false);
         rvsmOnUserHide(gAuto);
+        return 1;
+    }
+
+    // Click the [STD]/[QNH] source marker to switch the displayed altitude.
+    if (status == xplm_MouseDown && nearButton(444.0f, 74.0f, 24.0f)) {
+        gAltUseCockpit = !gAltUseCockpit;
+        if (gAltSourceAuto) {
+            gAltSourceAuto = false;
+            saveConfig();
+        }
+        logLine(gAltUseCockpit ? "altitude source=QNH (manual)"
+                               : "altitude source=STD (manual)");
         return 1;
     }
 
@@ -744,17 +1091,51 @@ static void updateState() {
         gFir = rvsmFindFir(lat, lon);
     }
     if (drHeading) gHeading = XPLMGetDataf(drHeading);
-    // Prefer the cockpit altimeter so the number matches what the pilot sees.
-    // At RVSM levels the altimeter is set to STD, so this equals the pressure
-    // altitude used by the level table.
-    if (drCockpitAlt) {
-        const float cockpit = XPLMGetDataf(drCockpitAlt);
-        if (cockpit > 0.0f) gAltFt = cockpit;
-        else if (drAlt) gAltFt = XPLMGetDatad(drAlt);
-    } else if (drAlt) {
-        gAltFt = XPLMGetDatad(drAlt);
+    if (drGroundSpeed) gGroundSpeed = XPLMGetDataf(drGroundSpeed);
+
+    gTrackValid = false;
+    float track = 0.0f;
+    if (drTrack) track = XPLMGetDataf(drTrack);
+    if (std::isfinite(track) && gGroundSpeed > 5.0f) {
+        gTrack = track;
+        gTrackValid = true;
+    } else if (drGroundTrack) {
+        const float fallback = XPLMGetDataf(drGroundTrack);
+        if (std::isfinite(fallback) && gGroundSpeed > 5.0f) {
+            gTrack = fallback;
+            gTrackValid = true;
+        }
     }
+    if (!gTrackValid) gTrack = gHeading;
+
+    if (drAlt) gPressureAltFt = XPLMGetDatad(drAlt);
+    if (drCockpitAlt) gCockpitAltFt = XPLMGetDataf(drCockpitAlt);
+    else gCockpitAltFt = 0.0;
+
+    if (gAltSourceAuto && gTransLvlM > 0 && gTransLvlM > gTransAltM) {
+        const double meters = gPressureAltFt * 0.3048;
+        if (meters >= (double)gTransLvlM) {
+            gAltUseCockpit = false;   // STD at/above the transition level
+        } else if (meters < (double)gTransAltM) {
+            gAltUseCockpit = true;    // QNH below the transition altitude
+        }
+        // Inside the transition layer the last source is kept.
+    }
+
+    gDisplayAltFt = (gAltUseCockpit && gCockpitAltFt > 0.0)
+                        ? gCockpitAltFt
+                        : gPressureAltFt;
     if (drStdPressure) gStdPressure = XPLMGetDatai(drStdPressure) != 0;
+
+    gSelAltFt = 0.0;
+    if (drSelAlt) {
+        const float dial = XPLMGetDataf(drSelAlt);
+        if (dial > 0.0f) gSelAltFt = dial;
+    }
+    if (gSelAltFt <= 0.0 && drSelAltHold) {
+        const float hold = XPLMGetDataf(drSelAltHold);
+        if (hold > 0.0f) gSelAltFt = hold;
+    }
 
     bool onGround = true;
     if (drOnGround) {
@@ -766,17 +1147,26 @@ static void updateState() {
     if (drAgl) agl = XPLMGetDataf(drAgl);
     gAirborne = !onGround && agl > 12.0f;
 
-    const RvsmAutoAction action = rvsmUpdateAuto(gAuto, gFir != nullptr, gAirborne);
-    if (action.show) {
-        if (!gVisible) {
-            setPanelVisible(true);
-        } else {
-            // Already open by hand; do not turn it into an auto-owned panel.
-            gAuto.autoShown = false;
+    // Auto-popup threshold: 0 means any airborne altitude. While the settings
+    // card is open the auto state is left alone, so changing the threshold
+    // cannot yank the panel out from under the user.
+    if (!gSettingsOpen) {
+        const double meters = gPressureAltFt * 0.3048;
+        const bool abovePopup =
+            gAutoPopupM <= 0 || meters >= (double)gAutoPopupM;
+        const RvsmAutoAction action =
+            rvsmUpdateAuto(gAuto, gFir != nullptr, gAirborne && abovePopup);
+        if (action.show) {
+            if (!gVisible) {
+                setPanelVisible(true);
+            } else {
+                // Already open by hand; do not turn it into an auto-owned panel.
+                gAuto.autoShown = false;
+            }
         }
-    }
-    if (action.hide && gVisible) {
-        setPanelVisible(false);
+        if (action.hide && gVisible) {
+            setPanelVisible(false);
+        }
     }
 }
 
@@ -793,6 +1183,20 @@ static int commandHandler(XPLMCommandRef, XPLMCommandPhase phase, void*) {
     return 1;
 }
 
+static void menuHandler(void*, void* itemRef) {
+    if (itemRef == &gToggleItemTag) {
+        toggleUser();
+    } else if (itemRef == &gSettingsItemTag) {
+        setSettingsOpen(true);
+    }
+}
+
+static int settingsCommandHandler(XPLMCommandRef, XPLMCommandPhase phase,
+                                  void*) {
+    if (phase == xplm_CommandBegin) setSettingsOpen(true);
+    return 1;
+}
+
 // ---------------------------------------------------------------------------
 // Plugin lifecycle
 
@@ -806,11 +1210,17 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     drLat = XPLMFindDataRef("sim/flightmodel/position/latitude");
     drLon = XPLMFindDataRef("sim/flightmodel/position/longitude");
     drHeading = XPLMFindDataRef("sim/flightmodel/position/true_psi");
+    drTrack = XPLMFindDataRef("sim/flightmodel/position/hpath");
+    drGroundTrack = XPLMFindDataRef(
+        "sim/cockpit2/gauges/indicators/ground_track_true_pilot");
+    drGroundSpeed = XPLMFindDataRef("sim/flightmodel/position/groundspeed");
     drAlt = XPLMFindDataRef("sim/flightmodel2/position/pressure_altitude");
     drCockpitAlt =
         XPLMFindDataRef("sim/cockpit2/gauges/indicators/altitude_ft_pilot");
     drStdPressure = XPLMFindDataRef(
         "sim/cockpit2/gauges/actuators/barometer_setting_is_std_pilot");
+    drSelAlt = XPLMFindDataRef("sim/cockpit2/autopilot/altitude_dial_ft");
+    drSelAltHold = XPLMFindDataRef("sim/cockpit2/autopilot/altitude_hold_ft");
     drAgl = XPLMFindDataRef("sim/flightmodel/position/y_agl");
     drOnGround = XPLMFindDataRef("sim/flightmodel/failures/onground_any");
     drPaused = XPLMFindDataRef("sim/time/paused");
@@ -820,6 +1230,8 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
         logLine("required datarefs missing");
         return 0;
     }
+
+    loadConfig();
 
     int sl = 0, st = 0, sr = 0, sb = 0;
     XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
@@ -836,12 +1248,32 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
         XPLMRegisterCommandHandler(gCommand, commandHandler, 1, nullptr);
     }
 
+    gSettingsCommand = XPLMCreateCommand(
+        "ChinaRVSM/settings", "Open the China RVSM auto-popup settings");
+    if (gSettingsCommand) {
+        XPLMRegisterCommandHandler(gSettingsCommand, settingsCommandHandler, 1,
+                                   nullptr);
+    }
+
     gMenu = XPLMFindPluginsMenu();
-    if (gMenu && gCommand) {
-        gMenuItem = XPLMAppendMenuItemWithCommand(
-            gMenu, "\u4e2d\u56fd RVSM \u9ad8\u5ea6\u5c42\u8868\uff08\u663e\u793a/\u9690\u85cf\uff09",
-            gCommand);
-        updateMenuCheck();
+    if (gMenu) {
+        // One row in the Plugins menu; hovering opens the submenu.
+        gMenuParentItem = XPLMAppendMenuItem(
+            gMenu, "\u4e2d\u56fd RVSM", nullptr, 0);
+        if (gMenuParentItem >= 0) {
+            gSubMenu = XPLMCreateMenu(
+                "\u4e2d\u56fd RVSM", gMenu, gMenuParentItem,
+                menuHandler, nullptr);
+        }
+        if (gSubMenu) {
+            XPLMAppendMenuItem(gSubMenu, "\u663e\u793a/\u9690\u85cf\u9ad8\u5ea6\u5c42\u8868",
+                               &gToggleItemTag, 0);
+            XPLMAppendMenuItem(gSubMenu, "\u8fc7\u6e21\u9ad8\u5ea6\u4e0e\u81ea\u52a8\u5f39\u51fa\u8bbe\u7f6e\u2026",
+                               &gSettingsItemTag, 0);
+            updateMenuCheck();
+        } else {
+            logLine("could not create plugin submenu");
+        }
     }
 
     XPLMCreateFlightLoop_t fl;
@@ -866,9 +1298,18 @@ PLUGIN_API void XPluginStop(void) {
         XPLMUnregisterCommandHandler(gCommand, commandHandler, 1, nullptr);
         gCommand = nullptr;
     }
-    if (gMenu && gMenuItem >= 0) {
-        XPLMRemoveMenuItem(gMenu, gMenuItem);
-        gMenuItem = -1;
+    if (gSettingsCommand) {
+        XPLMUnregisterCommandHandler(gSettingsCommand, settingsCommandHandler,
+                                     1, nullptr);
+        gSettingsCommand = nullptr;
+    }
+    if (gSubMenu) {
+        XPLMDestroyMenu(gSubMenu);
+        gSubMenu = nullptr;
+    }
+    if (gMenu && gMenuParentItem >= 0) {
+        XPLMRemoveMenuItem(gMenu, gMenuParentItem);
+        gMenuParentItem = -1;
     }
     if (gWindow) {
         XPLMDestroyWindow(gWindow);
@@ -876,6 +1317,7 @@ PLUGIN_API void XPluginStop(void) {
     }
     gTableTex.id = 0;
     gFontTex.id = 0;
+    gSettingsTex.id = 0;
     logLine("stopped");
 }
 

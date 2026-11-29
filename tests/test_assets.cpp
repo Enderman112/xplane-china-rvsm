@@ -10,6 +10,7 @@ int main() {
     const Case cases[] = {
         {"table", kTablePng, kTablePngSize, 2280, 2070},
         {"ascii", kAsciiPng, kAsciiPngSize, 960, 960},
+        {"settings", kSettingsPng, kSettingsPngSize, 2280, 2070},
     };
     for (const Case& c : cases) {
         int w = 0, h = 0, n = 0;

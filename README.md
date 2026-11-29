@@ -1,6 +1,6 @@
 # China RVSM Flight Levels
 
-X-Plane 12 插件：当模拟机在中国飞行情报区内飞行时，自动显示《中国 RVSM 飞行高度层配备表》；显示当前真航向与气压高度，并高亮当前方向、高度对应的表格行。面板可拖动、可缩放、可关闭，也可随时从菜单手动调出。
+X-Plane 12 插件：当模拟机在中国飞行情报区内飞行时，自动显示《中国 RVSM 飞行高度层配备表》；按真航迹选择方向列、按气压高度高亮对应层，并给出高度层合规提醒与 MCP 选择高度对照。面板可拖动、可缩放、可关闭，也可随时从菜单手动调出。
 
 ![面板预览](docs/preview.png)
 
@@ -8,10 +8,15 @@ X-Plane 12 插件：当模拟机在中国飞行情报区内飞行时，自动显
 
 - **自动显示**：进入中国九大飞行情报区（ZBPE 北京、ZLHW 兰州、ZWUQ 乌鲁木齐、ZPKM 昆明、ZGZU 广州、ZHWH 武汉、ZSHA 上海、ZYSH 沈阳、ZJSA 三亚）且离地高度大于 12 m 时，自动弹出面板。
 - **不打扰**：自动弹出后，如果手动关闭（右上角 × 或菜单），本次进入中国空域期间不再自动弹出；离开中国空域后状态重置，下次进入会再次自动显示。手动打开的面板在离开时不会被自动关闭。
-- **手动调用**：菜单 Plugins → 中国 RVSM 高度层表（显示/隐藏），或把命令 ChinaRVSM/toggle 绑定到键盘快捷键。
+- **手动调用**：Plugins 菜单中只有一行“中国 RVSM”，鼠标悬停展开子菜单（显示/隐藏高度层表、过渡高度与自动弹出设置）；也可把命令 ChinaRVSM/toggle 绑定到键盘快捷键。
 - **拖动与缩放**：拖标题栏移动面板；点标题栏右侧的 − / + 按钮以面板中心为锚点缩放，范围 75%–160%。面板只占自身矩形区域，点面板外的座舱不会受影响。
-- **实时高亮**：按真航向选择 000°–179° 或 180°–359° 列并高亮列头；当前气压高度与当前方向某一配备层相差不超过 150 m 时，高亮该行。若当前高度不是该方向的配备层（例如西向飞行却在 10700 m），不会误高亮。
-- **面板信息**：真航向、气压高度（米/英尺）、适用航线角范围、当前 FIR 代码、AUTO/MANUAL 状态。
+- **实时高亮**：地速大于 5 m/s 时按真航迹选择 000°–179° 或 180°–359° 列，否则回退真航向；当前气压高度与当前方向某一配备层相差不超过 150 m 时高亮该行。若当前高度不是该方向的配备层（例如西向飞行却在 10700 m），不会误高亮。
+- **高度层提醒**：当前高度不在本方向配备层时，标题栏显示琥珀色提示，例如“! NOT WEST 10698m UP11000+302 DN10400-298”，给出最近的上/下可用层及差值；高度低于 8900 m 或高于 12500 m 时提示“OUTSIDE RVSM”。
+- **MCP 对照**：自动驾驶选择高度落在表内时，对应行画琥珀色边框，页脚显示“SEL xxxxx ft”。
+- **STD/QNH**：点状态行的 [STD]/[QNH] 可切换显示座舱高度或气压高度；高度层判定始终使用气压高度。
+- **过渡高度**：设置里可手动填写 TA/TL（米，300 m 步进，0 = 关闭），勾选“自动切换 QNH/STD”后，气压高度达到 TL 自动切 STD、低于 TA 自动切 QNH，过渡层内保持上次状态。手动点 [STD]/[QNH] 会关闭自动切换。
+- **设置面板**：标题栏齿轮或 Plugins 子菜单打开；可调自动弹出高度阈值（0–12500 m，0 = 任意高度），设置保存到 Output/preferences/ChinaRVSM.cfg。
+- **面板信息**：真航向、真航迹、气压高度/座舱高度（米/英尺）、STD/QNH、适用航线角范围、当前 FIR 代码、AUTO/MANUAL 状态、SEL 高度。
 - 完全离线：高度层、FIR 边界与面板贴图均已嵌入 mac.xpl，不依赖插件目录下的外部文件。
 
 ## 高度层数据
@@ -59,17 +64,18 @@ XP_SDK="/path/to/SDK" ./build.sh
 - src/rvsm_table_data.h：高度层数据；
 - src/ascii_font_data.h + data/ascii.png：ASCII/度数符号图集，用于绘制动态文字；
 - src/assets_embedded.h：由 gen_embedded.py 生成的 PNG 字节数组，运行时直接解码，避免插件路径问题；
-- tools/gen_assets.py：生成 table.png、ascii.png 与两个头文件（需 macOS 系统中文字体）；
-- tools/gen_embedded.py：把 table.png/ascii.png 嵌入为 assets_embedded.h；
+- tools/gen_assets.py：生成 table.png、ascii.png、settings.png 与两个头文件（需 macOS 系统中文字体）；
+- tools/gen_embedded.py：把 table.png/ascii.png/settings.png 嵌入为 assets_embedded.h；
 - tools/gen_airspace.py：从 FIR 边界数据生成 airspace_data.h；
-- tools/preview_panel.py：离线合成面板预览；
+- tools/preview_panel.py：离线合成面板与设置卡预览（docs/preview.png、docs/settings_preview.png）；
 - tests/test_logic.cpp：FIR 判定与自动状态机测试。
 
 ## 已知限制
 
-- 使用真航向近似真航线角，未计入风偏；表格本身按航线角编排。
+- 表格按航线角编排，插件用真航迹（地速不足时回退真航向）近似；不读取飞行计划中的航线角。
 - 高度优先读取座舱高度表 sim/cockpit2/gauges/indicators/altitude_ft_pilot；该值不可用时回退到 sim/flightmodel2/position/pressure_altitude。旁边的小字显示 STD 或 QNH。
 - 自动显示条件是“在中国 FIR 内且离地”，不额外限制在 RVSM 高度带内；低空时表格同样可用。
+- 自动 QNH/STD 切换只根据高度与 TA/TL 判断，不模拟具体机型的座舱逻辑。
 - FIR 边界为简化多边形，边界附近（约 1 km 量级）可能有判定误差。
 - X-Plane 12 在 macOS 上通常不会把触控板滚动作为鼠标滚轮事件送给插件窗口，因此缩放以标题栏按钮为准；若系统/鼠标驱动能送来 wheel 事件，插件也会处理。
 

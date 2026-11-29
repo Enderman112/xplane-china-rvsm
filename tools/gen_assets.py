@@ -1,5 +1,5 @@
 
-import json, os
+import json, os, math
 from PIL import Image, ImageDraw, ImageFont
 
 S = 3  # supersample: the panel is downscaled on the fly, so keep extra detail
@@ -45,6 +45,18 @@ lw = px(1.6)
 d.line([cx-px(4.5), cy-px(4.5), cx+px(4.5), cy+px(4.5)], fill=(196, 210, 224, 255), width=lw)
 d.line([cx-px(4.5), cy+px(4.5), cx+px(4.5), cy-px(4.5)], fill=(196, 210, 224, 255), width=lw)
 
+# settings (gear) glyph left of the zoom buttons
+gx, gy = px(W-94), px(18)
+d.ellipse([gx-px(7), gy-px(7), gx+px(7), gy+px(7)],
+          outline=(120, 140, 160, 255), width=px(1.2))
+d.ellipse([gx-px(2.5), gy-px(2.5), gx+px(2.5), gy+px(2.5)],
+          fill=(120, 140, 160, 255))
+for k in range(8):
+    a = k * math.pi / 4.0
+    d.line([gx+math.cos(a)*px(7), gy+math.sin(a)*px(7),
+            gx+math.cos(a)*px(9.5), gy+math.sin(a)*px(9.5)],
+           fill=(120, 140, 160, 255), width=px(1.2))
+
 # subtitle
 f_sub = cjk(10)
 d.text((px(20), px(45)), "中国空域 · 米制 RVSM 高度层配备（8900–12500 m）｜依据 CAAC AC-91-FS-2017-007R1 附件 3", font=f_sub, fill=MUTED, anchor="lm")
@@ -52,8 +64,9 @@ d.text((px(20), px(45)), "中国空域 · 米制 RVSM 高度层配备（8900–1
 f_lab = cjk(11)
 f_lab_b = cjk(11, True)
 d.text((px(20), px(74)), "真航向", font=f_lab, fill=MUTED, anchor="lm")
-d.text((px(180), px(74)), "气压高度", font=f_lab, fill=MUTED, anchor="lm")
-d.text((px(470), px(74)), "适用", font=f_lab, fill=MUTED, anchor="lm")
+d.text((px(130), px(74)), "真航迹", font=f_lab, fill=MUTED, anchor="lm")
+d.text((px(240), px(74)), "气压高度", font=f_lab, fill=MUTED, anchor="lm")
+d.text((px(490), px(74)), "适用", font=f_lab, fill=MUTED, anchor="lm")
 
 # table column headers
 COL_X = [20, 388]
@@ -98,6 +111,69 @@ d.text((px(20), px(FY+4)), "管制员以米制发布高度层指令，机组按�
 
 img.save("data/table.png")
 print("table.png", img.size)
+
+# ---------------- settings overlay ----------------
+si = Image.new("RGBA", (Wp, Hp), (0, 0, 0, 0))
+sd = ImageDraw.Draw(si)
+sd.rectangle([0, px(36), Wp, Hp], fill=(4, 8, 14, 170))
+sd.rounded_rectangle([px(150), px(150), px(610), px(610)], radius=px(12),
+                     fill=(18, 28, 42, 255), outline=(60, 84, 108, 255),
+                     width=px(1.2))
+sd.text((px(380), px(185)), "高度表与自动弹出设置", font=cjk(15, True),
+        fill=TEXT, anchor="mm")
+sd.text((px(380), px(222)), "自动弹出高度阈值", font=cjk(11), fill=MUTED,
+        anchor="mm")
+
+# auto-popup threshold minus / plus
+for bx, sign in ((250, -1), (510, 1)):
+    sd.ellipse([px(bx-22), px(268-22), px(bx+22), px(268+22)],
+               fill=(22, 36, 52, 255), outline=(60, 84, 108, 255),
+               width=px(1.2))
+    sd.line([px(bx-9), px(268), px(bx+9), px(268)],
+            fill=(210, 224, 238, 255), width=px(2))
+    if sign > 0:
+        sd.line([px(bx), px(268-9), px(bx), px(268+9)],
+                fill=(210, 224, 238, 255), width=px(2))
+
+sd.line([px(180), px(300), px(580), px(300)], fill=BORDER, width=px(1))
+sd.text((px(380), px(318)), "过渡高度 TA (m)", font=cjk(11), fill=MUTED,
+        anchor="mm")
+sd.text((px(380), px(375)), "过渡高度层 TL (m)", font=cjk(11), fill=MUTED,
+        anchor="mm")
+
+for cy in (348, 405):
+    for bx, sign in ((300, -1), (460, 1)):
+        sd.ellipse([px(bx-14), px(cy-14), px(bx+14), px(cy+14)],
+                   fill=(22, 36, 52, 255), outline=(60, 84, 108, 255),
+                   width=px(1.2))
+        sd.line([px(bx-7), px(cy), px(bx+7), px(cy)],
+                fill=(210, 224, 238, 255), width=px(1.8))
+        if sign > 0:
+            sd.line([px(bx), px(cy-7), px(bx), px(cy+7)],
+                    fill=(210, 224, 238, 255), width=px(1.8))
+
+# checkbox labels (the boxes themselves are drawn live)
+sd.text((px(320), px(438)), "自动切换 QNH/STD", font=cjk(10), fill=TEXT,
+        anchor="lm")
+sd.text((px(380), px(492)), "0 = 任意高度/关闭 · 步长 300 m", font=cjk(9),
+        fill=(120, 140, 160, 255), anchor="mm")
+
+sd.rounded_rectangle([px(300), px(530), px(460), px(574)], radius=px(8),
+                     fill=(24, 40, 58, 255), outline=ACCENT, width=px(1.2))
+sd.text((px(380), px(552)), "完成", font=cjk(12.5, True), fill=TEXT,
+        anchor="mm")
+
+# close button of the settings card
+ccx, ccy, ccr = px(586), px(185), px(13)
+sd.ellipse([ccx-ccr, ccy-ccr, ccx+ccr, ccy+ccr],
+           outline=(90, 112, 136, 255), width=px(1))
+sd.line([ccx-px(4.5), ccy-px(4.5), ccx+px(4.5), ccy+px(4.5)],
+        fill=(196, 210, 224, 255), width=px(1.4))
+sd.line([ccx-px(4.5), ccy+px(4.5), ccx+px(4.5), ccy-px(4.5)],
+        fill=(196, 210, 224, 255), width=px(1.4))
+
+si.save("data/settings.png")
+print("settings.png", si.size)
 
 # ---------------- ASCII atlas ----------------
 FONT_ASCII = "/System/Library/Fonts/Hiragino Sans GB.ttc"

@@ -44,7 +44,9 @@ def rect(base, x, ytop, w, h, rgba):
     ImageDraw.Draw(ov).rectangle([round(x*S), round(ytop*S), round((x+w)*S)-1, round((ytop+h)*S)-1], fill=rgba)
     base.alpha_composite(ov)
 
-def render(path, hdg, alt_ft, fir, auto, dir_):
+AMBER = (255, 200, 87, 255)
+
+def render(path, hdg, trk, alt_ft, sel_ft, fir, auto, dir_, warning=None):
     base = table.copy()
     colx = [20, 388][dir_]
     for i, sym in enumerate(("-", "+")):
@@ -68,16 +70,48 @@ def render(path, hdg, alt_ft, fir, auto, dir_):
         rect(base, colx-6, y, 4, 22-1, (49,165,196,255))
         rect(base, colx+1, y, 352-2, 1, (53,195,232,179))
 
+    if sel_ft:
+        sel_m = sel_ft * 0.3048
+        sel_i, sel_best = 0, 1e9
+        for i, v in enumerate(lv):
+            dd = abs(v-sel_m)
+            if dd < sel_best: sel_i, sel_best = i, dd
+        if sel_best <= 150:
+            y = 132 + sel_i*22
+            rect(base, colx+1, y, 352-2, 1, (255,200,87,230))
+            rect(base, colx+1, y+22-1, 352-2, 1, (255,200,87,150))
+            rect(base, colx+352-3, y, 2, 22, (255,200,87,210))
+
     hdg_color = (53,195,232,255) if best <= 150 else (255,255,255,255)
-    text(base, 88, 74, 12.5, "%03d\u00b0" % (round(hdg) % 360), hdg_color)
-    text(base, 252, 74, 12.5, "%d m / %d ft" % (round(alt_ft*0.3048/10)*10, round(alt_ft/10)*10))
-    text(base, 512, 74, 11.5, "000\u00b0-179\u00b0" if dir_ == 0 else "180\u00b0-359\u00b0", (230,242,255,255))
+    text(base, 82, 74, 12.5, "%03d\u00b0" % (round(hdg) % 360), hdg_color)
+    text(base, 192, 74, 12.5, "%03d\u00b0" % (round(trk) % 360), (53,195,232,255))
+    text(base, 300, 74, 12.5, "%d m / %d ft" % (round(alt_ft*0.3048/10)*10, round(alt_ft/10)*10))
+    text(base, 448, 74, 8.5, "[STD]", (120,140,160,255))
+    text(base, 532, 74, 11.5, "000\u00b0-179\u00b0" if dir_ == 0 else "180\u00b0-359\u00b0", (230,242,255,255))
+    if warning:
+        text(base, 300, 18, 9.0, warning, AMBER)
+    if sel_ft:
+        text(base, 400, 660, 9.0, "SEL %d ft" % (round(sel_ft/10)*10), AMBER)
     foot = "FIR %s \u00b7 %s" % (fir, "AUTO" if auto else "MANUAL")
     width = sum((adv[95] if ch == "\u00b0" else adv[96] if ch == "\u00b7" else adv[ord(ch)-32]) * 9.5 for ch in foot)
     text(base, 740-width, 660, 9.5, foot, MUTED)
     base.save(path)
     print("wrote", path)
 
-render("../research/panel_preview_west.png", 256, 35100, "ZBPE", True, 1)
-render("../research/panel_preview_east.png", 92, 10700, "ZSHA", True, 0)
-render("docs/preview.png", 92, 10700, "ZSHA", True, 0)
+render("../research/panel_preview_west.png", 256, 251, 35100, 34100, "ZBPE", True, 1,
+       warning="! NOT WEST 10698m UP11000+302 DN10400-298")
+render("../research/panel_preview_east.png", 92, 88, 10700, 10700, "ZSHA", True, 0)
+render("docs/preview.png", 92, 88, 10700, 10700, "ZSHA", True, 0)
+
+settings = Image.open("data/settings.png").convert("RGBA")
+base = table.copy()
+base.alpha_composite(settings)
+def ctext(base, cx, cy, size, s, color=(255,255,255,255)):
+    w = sum(adv[ord(c)-32] for c in s) * size
+    text(base, cx - w/2.0, cy, size, s, color)
+ctext(base, 380, 268, 24, "8900 m")
+ctext(base, 380, 348, 12, "3000 m")
+ctext(base, 380, 405, 12, "3600 m")
+text(base, 300, 438, 11, "[x]", (53,195,232,255))
+base.save("docs/settings_preview.png")
+print("wrote docs/settings_preview.png")
