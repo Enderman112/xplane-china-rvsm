@@ -2,6 +2,8 @@
 
 X-Plane 12 插件：当模拟机在中国飞行情报区内飞行时，自动显示《中国 RVSM 飞行高度层配备表》；按真航迹选择方向列、按气压高度高亮对应层，并给出高度层合规提醒与 MCP 选择高度对照。面板可拖动、可缩放、可关闭，也可随时从菜单手动调出。
 
+[![Build and Release](https://github.com/Enderman112/xplane-china-rvsm/actions/workflows/release.yml/badge.svg)](https://github.com/Enderman112/xplane-china-rvsm/actions/workflows/release.yml)
+
 ![面板预览](docs/preview.png)
 
 ## 功能
@@ -18,6 +20,7 @@ X-Plane 12 插件：当模拟机在中国飞行情报区内飞行时，自动显
 - **设置面板**：标题栏齿轮或 Plugins 子菜单打开；可调自动弹出高度阈值（0–12500 m，0 = 任意高度）、TA/TL 和机场 ICAO，设置保存到 Output/preferences/ChinaRVSM.cfg。
 - **面板信息**：真航向、真航迹、气压高度/座舱高度（米/英尺）、STD/QNH、适用航线角范围、当前 FIR 代码、AUTO/MANUAL 状态、SEL 高度。
 - 完全离线：高度层、FIR 边界与面板贴图均已嵌入 mac.xpl，不依赖插件目录下的外部文件。
+- 完全离线：高度层、FIR 边界与面板贴图均嵌入插件二进制（mac.xpl / win.xpl / lin.xpl），不依赖插件目录下的外部文件。
 
 ## 高度层数据
 
@@ -38,7 +41,40 @@ X-Plane 12 插件：当模拟机在中国飞行情报区内飞行时，自动显
 
 ## 构建与安装
 
-要求：macOS、Xcode Command Line Tools、X-Plane 12，以及 X-Plane SDK（默认放在仓库同级的 ../sdk/SDK）。
+要求：CMake 3.20+、X-Plane 12、X-Plane SDK 4.3+，以及各平台编译工具链（macOS：Xcode Command Line Tools；Windows：Visual Studio 2022；Linux：GCC/Clang + OpenGL 开发包）。
+
+GitHub Actions 会在 macOS、Windows、Linux 上自动构建；推送 `v*` 标签时还会创建 GitHub Release，上传三个平台的 zip。
+
+### CMake（推荐，三平台通用）
+
+```bash
+# 从 X-Plane 官方下载并解压 SDK
+curl -fL -o XPSDK430.zip \
+  https://developer.x-plane.com/wp-content/uploads/2026/02/XPSDK430.zip
+unzip -q XPSDK430.zip -d sdk
+
+cmake -S . -B build -DXP_SDK="$PWD/sdk/SDK" -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel 4
+ctest --test-dir build -C Release --output-on-failure
+cmake --install build --config Release --prefix dist
+```
+
+Windows 上把 `-DXP_SDK="$PWD/sdk/SDK"` 换成 `-DXP_SDK="%CD%\sdk\SDK"`，其余命令相同。产物位于 `build/dist/` 或 `dist/`：
+
+- macOS：`mac.xpl`（universal，arm64 + x86_64）
+- Windows：`win.xpl`
+- Linux：`lin.xpl`
+
+安装时把对应平台的 .xpl 放进：
+
+```
+<X-Plane 12>/Resources/plugins/ChinaRVSM/
+└── mac.xpl   # 或 win.xpl / lin.xpl
+```
+
+### macOS 快速构建/本地安装
+
+macOS 仍保留原有脚本，默认编译、跑测试并安装到本机 X-Plane：
 
 ```bash
 ./build.sh                 # 编译 + 离线逻辑测试 + 安装
@@ -47,14 +83,16 @@ XP_ROOT="/path/to/X-Plane 12" ./build.sh
 XP_SDK="/path/to/SDK" ./build.sh
 ```
 
-默认安装到：
+启动 X-Plane 后插件自动加载。macOS 构建会做 ad-hoc 签名；若 X-Plane 仍提示未签名，可在“隐私与安全性”中允许，或执行 `codesign --force --sign - mac.xpl`。
 
-```
-<X-Plane 12>/Resources/plugins/ChinaRVSM/
-└── mac.xpl
+### 发布
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
-启动 X-Plane 后插件自动加载。若 X-Plane 提示插件未签名，可在 macOS“隐私与安全性”中允许，或对 mac.xpl 执行 codesign --force --sign - mac.xpl。
+工作流会构建三平台并发布 `ChinaRVSM-v1.0.0-macos.zip`、`-windows.zip`、`-linux.zip`，每个 zip 内是可直接放入 `Resources/plugins/` 的 `ChinaRVSM/` 文件夹。
 
 ## 开发
 
@@ -64,6 +102,8 @@ XP_SDK="/path/to/SDK" ./build.sh
 - src/rvsm_table_data.h：高度层数据；
 - src/ascii_font_data.h + data/ascii.png：ASCII/度数符号图集，用于绘制动态文字；
 - src/assets_embedded.h：由 gen_embedded.py 生成的 PNG 字节数组，运行时直接解码，避免插件路径问题；
+ - CMakeLists.txt：三平台构建、产物命名与离线测试；
+ - .github/workflows/release.yml：三平台 CI 与标签发布；
 - tools/gen_assets.py：生成 table.png、ascii.png、settings.png 与两个头文件（需 macOS 系统中文字体）；
 - tools/gen_embedded.py：把 table.png/ascii.png/settings.png 嵌入为 assets_embedded.h；
 - tools/gen_airspace.py：从 FIR 边界数据生成 airspace_data.h；

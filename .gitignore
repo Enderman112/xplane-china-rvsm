@@ -1,4 +1,9 @@
 build/
+build-*/
+dist/
+package/
+release/
+artifacts/
 build_test_logic
-mac.xpl
+*.xpl
 .DS_Store

@@ -1,0 +1,117 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SDK_URL: https://developer.x-plane.com/wp-content/uploads/2026/02/XPSDK430.zip
+  SDK_SHA256: b8474fa6afb95a071a19ebb33423e6a858ce2a70553b1ef58997e9b4f4d61cc9
+
+jobs:
+  build:
+    name: Build (${{ matrix.slug }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            slug: macos
+            plugin: mac.xpl
+          - os: windows-latest
+            slug: windows
+            plugin: win.xpl
+          - os: ubuntu-latest
+            slug: linux
+            plugin: lin.xpl
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux OpenGL headers
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev
+
+      - name: Fetch X-Plane SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 --retry-delay 2 -o sdk.zip "$SDK_URL"
+          actual="$(openssl dgst -sha256 sdk.zip | awk '{print $NF}')"
+          if [[ "$actual" != "$SDK_SHA256" ]]; then
+            echo "SDK checksum mismatch: $actual" >&2
+            exit 1
+          fi
+          mkdir -p sdk
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            7z x -y sdk.zip -osdk >/dev/null
+          else
+            unzip -q sdk.zip -d sdk
+          fi
+          test -f sdk/SDK/CHeaders/XPLM/XPLMPlugin.h
+
+      - name: Configure
+        shell: bash
+        run: |
+          cmake -S . -B build \
+            -DXP_SDK="$PWD/sdk/SDK" \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Test
+        shell: bash
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Stage release folder
+        shell: bash
+        run: |
+          mkdir -p package/ChinaRVSM
+          cp "build/dist/${{ matrix.plugin }}" package/ChinaRVSM/
+          cp README.md LICENSE package/ChinaRVSM/
+          ls -l package/ChinaRVSM
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChinaRVSM-${{ matrix.slug }}
+          path: package/ChinaRVSM
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package platform zips
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release stage
+          for slug in macos windows linux; do
+            rm -rf stage/ChinaRVSM
+            cp -R "artifacts/ChinaRVSM-$slug" stage/ChinaRVSM
+            (cd stage && zip -qr "../release/ChinaRVSM-${GITHUB_REF_NAME}-$slug.zip" ChinaRVSM)
+          done
+          ls -lh release
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.zip
+          generate_release_notes: true
+          fail_on_unmatched_files: true

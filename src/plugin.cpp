@@ -24,6 +24,11 @@
 #if APL
 #include <CoreFoundation/CoreFoundation.h>
 #include <OpenGL/gl.h>
+#elif IBM
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <GL/gl.h>
 #else
 #include <GL/gl.h>
 #endif
@@ -38,6 +43,9 @@
 #endif
 #ifndef GL_GENERATE_MIPMAP_HINT
 #define GL_GENERATE_MIPMAP_HINT 0x8192
+#endif
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
 #endif
 #include "assets_embedded.h"
 
