@@ -116,7 +116,7 @@ print("table.png", img.size)
 si = Image.new("RGBA", (Wp, Hp), (0, 0, 0, 0))
 sd = ImageDraw.Draw(si)
 sd.rectangle([0, px(36), Wp, Hp], fill=(4, 8, 14, 170))
-sd.rounded_rectangle([px(150), px(150), px(610), px(610)], radius=px(12),
+sd.rounded_rectangle([px(150), px(150), px(610), px(670)], radius=px(12),
                      fill=(18, 28, 42, 255), outline=(60, 84, 108, 255),
                      width=px(1.2))
 sd.text((px(380), px(185)), "高度表与自动弹出设置", font=cjk(15, True),
@@ -155,13 +155,19 @@ for cy in (348, 405):
 # checkbox labels (the boxes themselves are drawn live)
 sd.text((px(320), px(438)), "自动切换 QNH/STD", font=cjk(10), fill=TEXT,
         anchor="lm")
-sd.text((px(380), px(492)), "0 = 任意高度/关闭 · 步长 300 m", font=cjk(9),
+sd.text((px(380), px(468)), "0 = 任意高度/关闭 · 步长 300 m", font=cjk(9),
         fill=(120, 140, 160, 255), anchor="mm")
 
-sd.rounded_rectangle([px(300), px(530), px(460), px(574)], radius=px(8),
+sd.text((px(180), px(501)), "起降机场 ICAO", font=cjk(9),
+        fill=MUTED, anchor="lm")
+sd.rounded_rectangle([px(300), px(484), px(460), px(518)], radius=px(6),
+                     fill=(14, 24, 36, 255), outline=(60, 84, 108, 255),
+                     width=px(1.2))
+
+sd.rounded_rectangle([px(300), px(590), px(460), px(634)], radius=px(8),
                      fill=(24, 40, 58, 255), outline=ACCENT, width=px(1.2))
-sd.text((px(380), px(552)), "完成", font=cjk(12.5, True), fill=TEXT,
-        anchor="mm")
+sd.text((px(380), px(612)), "完成", font=cjk(12.5, True), fill=TEXT,
+         anchor="mm")
 
 # close button of the settings card
 ccx, ccy, ccr = px(586), px(185), px(13)

@@ -1,8 +1,10 @@
 #define GL_SILENCE_DEPRECATION 1
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -92,6 +94,11 @@ static int gTransAltM = 3000;
 static int gTransLvlM = 3600;
 static bool gAltSourceAuto = true;
 static bool gSettingsOpen = false;
+static bool gInputFocused = false;
+static char gAirportIcao[8] = "";
+static bool gAirportFound = false;
+static int gAirportTaFt = 0;
+static int gAirportTlFt = 0;
 static bool gAirborne = false;
 static bool gStdPressure = true;
 
@@ -499,6 +506,8 @@ static int wheelCallback(XPLMWindowID window, int x, int y, int wheel,
                          int clicks, void* refcon);
 static int rightClickCallback(XPLMWindowID window, int x, int y,
                               XPLMMouseStatus status, void* refcon);
+static void keyCallback(XPLMWindowID window, char inKey, XPLMKeyFlags inFlags,
+                        char inVirtualKey, void* refcon, int losingFocus);
 
 static void updateMenuCheck() {
     if (gSubMenu) {
@@ -510,7 +519,13 @@ static void updateMenuCheck() {
 static void setPanelVisible(bool visible) {
     if (!gWindow) return;
     gVisible = visible;
-    if (!visible) gSettingsOpen = false;
+    if (!visible) {
+        gSettingsOpen = false;
+        if (gInputFocused) {
+            gInputFocused = false;
+            XPLMTakeKeyboardFocus(nullptr);
+        }
+    }
     XPLMSetWindowIsVisible(gWindow, visible ? 1 : 0);
     updateMenuCheck();
 }
@@ -565,6 +580,7 @@ static bool createPanelWindow() {
     params.handleCursorFunc = cursorCallback;
     params.handleMouseWheelFunc = wheelCallback;
     params.handleRightClickFunc = rightClickCallback;
+    params.handleKeyFunc = keyCallback;
     params.refcon = nullptr;
     params.decorateAsFloatingWindow = xplm_WindowDecorationSelfDecorated;
     params.layer = xplm_WindowLayerFloatingWindows;
@@ -608,6 +624,83 @@ static void configPath(char* out, size_t size) {
                   base.c_str());
 }
 
+static bool readAptMeta(const char* path, const char* icao, int* outTaFt,
+                        int* outTlFt) {
+    FILE* f = std::fopen(path, "r");
+    if (!f) return false;
+
+    char line[512];
+    bool found = false;
+    while (std::fgets(line, sizeof(line), f)) {
+        char code[8] = {0};
+        char region[4] = {0};
+        char tlText[16] = {0};
+        int elev = 0, mora = 0, taFt = 0;
+        char type = 0, sep = 0;
+        const int n = std::sscanf(
+            line, "%7s %3s %*f %*f %d %c %d %c %d %15s",
+            code, region, &elev, &type, &mora, &sep, &taFt, tlText);
+        if (n != 8 || std::strncmp(code, icao, 4) != 0) continue;
+
+        // TL is either an FL text ("FL118") or a plain foot value.
+        int tlFt = 0;
+        if (tlText[0] == 'F' && tlText[1] == 'L') {
+            tlFt = std::atoi(tlText + 2) * 100;
+        } else {
+            tlFt = std::atoi(tlText);
+        }
+        if (taFt > 0 && tlFt > 0) {
+            *outTaFt = taFt;
+            *outTlFt = tlFt;
+            found = true;
+            break;
+        }
+    }
+    std::fclose(f);
+    return found;
+}
+
+// Reads the Navigraph/X-Plane airport metadata (TA/TL in feet). The user's
+// Custom Data copy wins over the default copy shipped with X-Plane.
+static bool lookupAirportTaTl() {
+    gAirportFound = false;
+    gAirportTaFt = 0;
+    gAirportTlFt = 0;
+    if (std::strlen(gAirportIcao) != 4) return false;
+
+    char system[1024] = {0};
+    XPLMGetSystemPath(system);
+    std::string base(system);
+    if (!base.empty() && base.back() != '/' && base.back() != '\\') {
+        base += '/';
+    }
+
+    const char* rel[] = {
+        "Custom Data/earth_aptmeta.dat",
+        "Resources/default data/earth_aptmeta.dat",
+    };
+    for (const char* r : rel) {
+        const std::string path = base + r;
+        if (readAptMeta(path.c_str(), gAirportIcao, &gAirportTaFt,
+                        &gAirportTlFt)) {
+            gAirportFound = true;
+            char log[192];
+            std::snprintf(log, sizeof(log),
+                          "airport %s TA=%d ft TL=%d ft (%s)",
+                          gAirportIcao, gAirportTaFt, gAirportTlFt,
+                          r);
+            logLine(log);
+            return true;
+        }
+    }
+
+    char log[96];
+    std::snprintf(log, sizeof(log), "airport %s not found, using defaults",
+                  gAirportIcao);
+    logLine(log);
+    return false;
+}
+
 static void loadConfig() {
     char path[1200];
     configPath(path, sizeof(path));
@@ -627,6 +720,10 @@ static void loadConfig() {
             gTransLvlM = (gTransLvlM / 300) * 300;
         } else if (std::sscanf(line, "alt_source_auto=%d", &value) == 1) {
             gAltSourceAuto = value != 0;
+        } else if (std::sscanf(line, "airport_icao=%7s", gAirportIcao) == 1) {
+            for (char* p = gAirportIcao; *p; ++p) {
+                *p = (char)std::toupper((unsigned char)*p);
+            }
         }
     }
     std::fclose(f);
@@ -634,6 +731,7 @@ static void loadConfig() {
         gTransLvlM <= gTransAltM) {
         gTransLvlM = std::min(gTransAltM + 300, 15500);
     }
+    lookupAirportTaTl();
 }
 
 static void saveConfig() {
@@ -645,9 +743,9 @@ static void saveConfig() {
         return;
     }
     std::fprintf(f, "auto_popup_m=%d\ntrans_alt_m=%d\ntrans_lvl_m=%d\n"
-                    "alt_source_auto=%d\n",
+                    "alt_source_auto=%d\nairport_icao=%s\n",
                  gAutoPopupM, gTransAltM, gTransLvlM,
-                 gAltSourceAuto ? 1 : 0);
+                 gAltSourceAuto ? 1 : 0, gAirportIcao);
     std::fclose(f);
 }
 
@@ -661,6 +759,13 @@ static void adjustAutoPopup(int delta) {
 }
 
 static void adjustTransAlt(int delta) {
+    if (gAirportIcao[0]) {
+        gAirportIcao[0] = '\0';
+        gAirportFound = false;
+        gAirportTaFt = 0;
+        gAirportTlFt = 0;
+        logLine("airport input cleared (manual TA/TL)");
+    }
     gTransAltM = std::max(0, std::min(gTransAltM + delta, 12500));
     gTransAltM = (gTransAltM / 300) * 300;
     if (gTransAltM > 0 && gTransLvlM > 0 && gTransAltM >= gTransLvlM) {
@@ -674,6 +779,13 @@ static void adjustTransAlt(int delta) {
 }
 
 static void adjustTransLvl(int delta) {
+    if (gAirportIcao[0]) {
+        gAirportIcao[0] = '\0';
+        gAirportFound = false;
+        gAirportTaFt = 0;
+        gAirportTlFt = 0;
+        logLine("airport input cleared (manual TA/TL)");
+    }
     gTransLvlM = std::max(0, std::min(gTransLvlM + delta, 15500));
     gTransLvlM = (gTransLvlM / 300) * 300;
     if (gTransLvlM > 0 && gTransAltM > 0 &&
@@ -700,6 +812,10 @@ static void setSettingsOpen(bool open) {
         rvsmOnUserShow(gAuto);
     }
     gSettingsOpen = open;
+    if (!open && gInputFocused) {
+        gInputFocused = false;
+        XPLMTakeKeyboardFocus(nullptr);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -748,6 +864,34 @@ static void drawOverlay() {
              gAltSourceAuto ? kAccent[1] : 0.58f,
              gAltSourceAuto ? kAccent[2] : 0.66f, 1.0f,
              gAltSourceAuto ? "[x]" : "[ ]");
+
+        char code[8] = "----";
+        if (gAirportIcao[0]) std::snprintf(code, sizeof(code), "%s",
+                                           gAirportIcao);
+        const float cw = textWidth(code, 14.0f);
+        if (gInputFocused) {
+            text(380.0f - cw * 0.5f, 501.0f, 14.0f, kAccent[0], kAccent[1],
+                 kAccent[2], 1.0f, code);
+            text(380.0f + cw * 0.5f + 2.0f, 501.0f, 14.0f, kAccent[0],
+                 kAccent[1], kAccent[2], 1.0f, "|");
+        } else {
+            text(380.0f - cw * 0.5f, 501.0f, 14.0f,
+                 gAirportIcao[0] ? 1.0f : 0.45f,
+                 gAirportIcao[0] ? 1.0f : 0.55f,
+                 gAirportIcao[0] ? 1.0f : 0.65f, 1.0f, code);
+        }
+
+        if (gAirportFound) {
+            std::snprintf(val, sizeof(val), "%s  TA %d  TL %d FT",
+                          gAirportIcao, gAirportTaFt, gAirportTlFt);
+            text(380.0f - textWidth(val, 8.5f) * 0.5f, 540.0f, 8.5f,
+                 kAccent[0], kAccent[1], kAccent[2], 1.0f, val);
+        } else {
+            const char* msg = gAirportIcao[0] ? "NOT FOUND - USING DEFAULT"
+                                              : "NO AIRPORT - USING DEFAULT";
+            text(380.0f - textWidth(msg, 8.5f) * 0.5f, 540.0f, 8.5f,
+                 0.62f, 0.72f, 0.78f, 1.0f, msg);
+        }
         return;
     }
 
@@ -936,12 +1080,23 @@ static int mouseCallback(XPLMWindowID /*window*/, int x, int y,
                 rvsmOnUserHide(gAuto);
                 return 1;
             }
+            if (ux >= 300.0f && ux <= 460.0f &&
+                uy >= 484.0f && uy <= 518.0f) {
+                gInputFocused = true;
+                XPLMTakeKeyboardFocus(gWindow);
+                logLine("airport input focused");
+                return 1;
+            }
+            if (gInputFocused) {
+                gInputFocused = false;
+                XPLMTakeKeyboardFocus(nullptr);
+            }
             if (nearButton(666.0f, 18.0f, 14.0f) ||
                 nearButton(586.0f, 185.0f, 16.0f) ||
                 (ux >= 290.0f && ux <= 470.0f &&
-                 uy >= 525.0f && uy <= 580.0f) ||
+                 uy >= 585.0f && uy <= 640.0f) ||
                 ux < 150.0f || ux > 610.0f ||
-                uy < 150.0f || uy > 610.0f) {
+                uy < 150.0f || uy > 670.0f) {
                 setSettingsOpen(false);
                 return 1;
             }
@@ -1078,6 +1233,55 @@ static int rightClickCallback(XPLMWindowID, int, int, XPLMMouseStatus, void*) {
     return 0;
 }
 
+static void updateAirportLookup() {
+    if (std::strlen(gAirportIcao) == 4) {
+        lookupAirportTaTl();
+    } else {
+        gAirportFound = false;
+        gAirportTaFt = 0;
+        gAirportTlFt = 0;
+    }
+    saveConfig();
+}
+
+static void keyCallback(XPLMWindowID, char inKey, XPLMKeyFlags inFlags,
+                        char, void*, int losingFocus) {
+    if (losingFocus) {
+        gInputFocused = false;
+        return;
+    }
+    if (!gVisible || !gSettingsOpen || !gInputFocused) return;
+    if (inFlags & xplm_UpFlag) return;
+
+    if (inKey == 27) {  // Escape: release the keyboard without clearing text.
+        gInputFocused = false;
+        XPLMTakeKeyboardFocus(nullptr);
+        logLine("airport input focus released");
+        return;
+    }
+    if (inKey == 8 || inKey == 127) {  // Backspace / delete
+        const size_t len = std::strlen(gAirportIcao);
+        if (len > 0) gAirportIcao[len - 1] = '\0';
+        updateAirportLookup();
+        return;
+    }
+    if (inKey == 13 || inKey == 10) {  // Enter commits the current value.
+        updateAirportLookup();
+        return;
+    }
+
+    const char c = (char)std::toupper((unsigned char)inKey);
+    if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return;
+    const size_t len = std::strlen(gAirportIcao);
+    if (len >= 4) return;
+    gAirportIcao[len] = c;
+    gAirportIcao[len + 1] = '\0';
+    char log[96];
+    std::snprintf(log, sizeof(log), "airport input=%s", gAirportIcao);
+    logLine(log);
+    if (len + 1 == 4) updateAirportLookup();
+}
+
 // ---------------------------------------------------------------------------
 // Per-frame update
 
@@ -1112,11 +1316,17 @@ static void updateState() {
     if (drCockpitAlt) gCockpitAltFt = XPLMGetDataf(drCockpitAlt);
     else gCockpitAltFt = 0.0;
 
-    if (gAltSourceAuto && gTransLvlM > 0 && gTransLvlM > gTransAltM) {
+    double effTaM = (double)gTransAltM;
+    double effTlM = (double)gTransLvlM;
+    if (gAirportFound && gAirportTaFt > 0 && gAirportTlFt > 0) {
+        effTaM = (double)gAirportTaFt * 0.3048;
+        effTlM = (double)gAirportTlFt * 0.3048;
+    }
+    if (gAltSourceAuto && effTlM > 0.0 && effTlM > effTaM) {
         const double meters = gPressureAltFt * 0.3048;
-        if (meters >= (double)gTransLvlM) {
+        if (meters >= effTlM) {
             gAltUseCockpit = false;   // STD at/above the transition level
-        } else if (meters < (double)gTransAltM) {
+        } else if (meters < effTaM) {
             gAltUseCockpit = true;    // QNH below the transition altitude
         }
         // Inside the transition layer the last source is kept.
