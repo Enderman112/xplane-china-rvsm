@@ -8,8 +8,8 @@ int main() {
     int failures = 0;
     struct Case { const char* name; const unsigned char* data; unsigned int size; int w; int h; };
     const Case cases[] = {
-        {"table", kTablePng, kTablePngSize, 1520, 1380},
-        {"ascii", kAsciiPng, kAsciiPngSize, 640, 640},
+        {"table", kTablePng, kTablePngSize, 2280, 2070},
+        {"ascii", kAsciiPng, kAsciiPngSize, 960, 960},
     };
     for (const Case& c : cases) {
         int w = 0, h = 0, n = 0;

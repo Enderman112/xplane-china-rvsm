@@ -2,7 +2,7 @@ import re, sys
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 760, 690
-S = 2
+S = 3
 
 hdr = open("src/ascii_font_data.h").read()
 adv = [float(v) for v in re.search(r"kAsciiAdvance\[98\] = \{(.*?)\};", hdr, re.S).group(1).replace("f", "").replace("\n", " ").split(",") if v.strip()]
@@ -19,9 +19,9 @@ def tint(glyph, color):
     return out
 
 def text(base, x, cy, size, s, color=(255,255,255,255)):
-    scale = size / 44.0
-    pad = 10 * scale
-    cell = 64 * scale
+    scale = size / 72.0
+    pad = 12 * scale
+    cell = 96 * scale
     top = cy - size / 2.0
     pen = x
     for ch in s:
@@ -33,7 +33,7 @@ def text(base, x, cy, size, s, color=(255,255,255,255)):
             pen += size * 0.45
             continue
         cx, cyy = idx % 10, idx // 10
-        g = atlas.crop((cx*64, cyy*64, (cx+1)*64, (cyy+1)*64))
+        g = atlas.crop((cx*96, cyy*96, (cx+1)*96, (cyy+1)*96))
         tw = max(1, round(cell*S))
         g = g.resize((tw, tw), Image.LANCZOS)
         base.alpha_composite(tint(g, color), (round((pen-pad)*S), round((top-pad)*S)))

@@ -49,6 +49,9 @@ static int gMenuItem = -1;
 static XPLMCommandRef gCommand = nullptr;
 
 static bool gVisible = false;
+static int gPanelLeft = 0;
+static int gPanelTop = 0;
+static bool gUserMoved = false;
 static RvsmAutoState gAuto;
 static const FirInfo* gFir = nullptr;
 static float gHeading = 0.0f;
@@ -245,6 +248,12 @@ static void setPanelVisible(bool visible) {
     if (!gWindow) return;
     gVisible = visible;
     XPLMSetWindowIsVisible(gWindow, visible ? 1 : 0);
+    if (visible && !gUserMoved) {
+        // X-Plane can ignore geometry requested while the window was hidden;
+        // re-apply it now that it is visible.
+        XPLMSetWindowGeometry(gWindow, gPanelLeft, gPanelTop,
+                              gPanelLeft + kUiW, gPanelTop - kUiH);
+    }
     updateMenuCheck();
 }
 
@@ -417,6 +426,7 @@ static int mouseCallback(XPLMWindowID window, int x, int y,
         const int left = mx - gDragDX;
         const int bottom = my - gDragDY;
         XPLMSetWindowGeometry(window, left, bottom + wh, left + ww, bottom);
+        gUserMoved = true;
         return 1;
     } else if (status == xplm_MouseUp) {
         const bool wasDragging = gDragging;
@@ -449,6 +459,7 @@ static int wheelCallback(XPLMWindowID window, int, int, int wheel,
     const int cy = (wt + wb) / 2;
     XPLMSetWindowGeometry(window, cx - newW / 2, cy + newH / 2,
                           cx + newW / 2, cy - newH / 2);
+    gUserMoved = true;
     return 1;
 }
 
@@ -550,10 +561,14 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
 
     int sl = 0, st = 0, sr = 0, sb = 0;
     XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
-    int left = sr - kUiW - 60;
-    int top = st - 80;
-    if (left < sl + 20) left = sl + 20;
-    if (top - kUiH < sb + 20) top = sb + kUiH + 20;
+    // Put the window at the bottom-left of X-Plane's desktop. Some
+    // multi-monitor/scaled setups ignore geometry requested for a hidden
+    // window and draw it at (0,0); asking for exactly that makes drawing and
+    // hit-testing agree. The panel can be dragged from its title bar later.
+    int left = sl;
+    int top = sb + kUiH;
+    gPanelLeft = left;
+    gPanelTop = top;
 
     XPLMCreateWindow_t params;
     std::memset(&params, 0, sizeof(params));
@@ -562,7 +577,8 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     params.top = top;
     params.right = left + kUiW;
     params.bottom = top - kUiH;
-    params.visible = 0;
+    // Create visible once so X-Plane realises the geometry, then hide below.
+    params.visible = 1;
     params.drawWindowFunc = drawWindow;
     params.handleMouseClickFunc = mouseCallback;
     params.handleKeyFunc = keyCallback;
@@ -579,15 +595,10 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
         logLine("could not create window");
         return 0;
     }
-    // Anchor the panel to the top-right corner. Without this, the default
-    // gravity (0,1,0,1) keeps the left edge pinned to the left of the screen,
-    // which is why the panel appeared at the left even though its requested
-    // geometry was on the right.
-    XPLMSetWindowGravity(gWindow, 1, 1, 1, 1);
     XPLMSetWindowPositioningMode(gWindow, xplm_WindowPositionFree, -1);
     XPLMSetWindowResizingLimits(gWindow, 608, 552, 1216, 1104);
     // Setting the positioning mode can re-centre the window, so set the
-    // geometry again afterwards and keep it on the top-right of the screen.
+    // geometry afterwards.
     XPLMSetWindowGeometry(gWindow, left, top, left + kUiW, top - kUiH);
     int gw = 0, gt = 0, gr = 0, gb = 0;
     XPLMGetWindowGeometry(gWindow, &gw, &gt, &gr, &gb);

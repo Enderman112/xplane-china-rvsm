@@ -2,7 +2,7 @@
 import json, os
 from PIL import Image, ImageDraw, ImageFont
 
-S = 2  # supersample
+S = 3  # supersample: the panel is downscaled on the fly, so keep extra detail
 W, H = 760, 690
 BG      = (14, 22, 33, 255)
 BAR     = (19, 30, 44, 255)
@@ -35,7 +35,7 @@ d.rounded_rectangle([0, 0, Wp-1, px(36)], radius=px(10), fill=BAR)
 d.rectangle([0, px(26), Wp-1, px(36)], fill=BAR)
 d.line([0, px(36), Wp-1, px(36)], fill=BORDER, width=px(1))
 
-f_title = cjk(15.5, True)
+f_title = cjk(16, True)
 d.text((px(20), px(18)), "中国 RVSM 飞行高度层配备表", font=f_title, fill=TEXT, anchor="lm")
 
 # close glyph
@@ -46,11 +46,11 @@ d.line([cx-px(4.5), cy-px(4.5), cx+px(4.5), cy+px(4.5)], fill=(196, 210, 224, 25
 d.line([cx-px(4.5), cy+px(4.5), cx+px(4.5), cy-px(4.5)], fill=(196, 210, 224, 255), width=lw)
 
 # subtitle
-f_sub = cjk(9.5)
+f_sub = cjk(10)
 d.text((px(20), px(45)), "中国空域 · 米制 RVSM 高度层配备（8900–12500 m）｜依据 CAAC AC-91-FS-2017-007R1 附件 3", font=f_sub, fill=MUTED, anchor="lm")
 # status line
-f_lab = cjk(10.5)
-f_lab_b = cjk(10.5, True)
+f_lab = cjk(11)
+f_lab_b = cjk(11, True)
 d.text((px(20), px(74)), "真航向", font=f_lab, fill=MUTED, anchor="lm")
 d.text((px(180), px(74)), "气压高度", font=f_lab, fill=MUTED, anchor="lm")
 d.text((px(470), px(74)), "适用", font=f_lab, fill=MUTED, anchor="lm")
@@ -64,14 +64,14 @@ for i, x in enumerate(COL_X):
     hx0, hx1 = px(x), px(x+COL_W)
     d.rounded_rectangle([hx0, px(HEADER_TOP), hx1, px(HEADER_TOP+HEADER_H)], radius=px(6), fill=PANEL, outline=BORDER, width=px(1))
     label = "航线角 000°–179°" if i == 0 else "航线角 180°–359°"
-    d.text((px(x+COL_W/2), px(HEADER_TOP+13)), label, font=cjk(12, True), fill=TEXT, anchor="mm")
+    d.text((px(x+COL_W/2), px(HEADER_TOP+13)), label, font=cjk(12.5, True), fill=TEXT, anchor="mm")
     d.text((px(x+92), px(HEADER_TOP+29)), "米", font=f_lab, fill=MUTED, anchor="mm")
     d.text((px(x+260), px(HEADER_TOP+29)), "英尺", font=f_lab, fill=MUTED, anchor="mm")
 
 levels = json.load(open("tools/levels.json"))
 east, west = levels["east"], levels["west"]
-f_num = cjk(12)
-f_row_e = cjk(12)
+f_num = cjk(12.5, True)
+f_row_e = cjk(12.5, True)
 for i in range(max(len(east), len(west))):
     y0 = px(TABLE_TOP + i*ROW_H)
     y1 = px(TABLE_TOP + (i+1)*ROW_H)
@@ -81,11 +81,11 @@ for i in range(max(len(east), len(west))):
     if i < len(east):
         m, ft = east[i]
         d.text((px(COL_X[0]+92), px(TABLE_TOP + i*ROW_H + ROW_H/2)), str(m), font=f_num, fill=TEXT, anchor="mm")
-        d.text((px(COL_X[0]+260), px(TABLE_TOP + i*ROW_H + ROW_H/2)), str(ft), font=f_num, fill=(196, 212, 228, 255), anchor="mm")
+        d.text((px(COL_X[0]+260), px(TABLE_TOP + i*ROW_H + ROW_H/2)), str(ft), font=f_num, fill=(210, 224, 238, 255), anchor="mm")
     if i < len(west):
         m, ft = west[i]
         d.text((px(COL_X[1]+92), px(TABLE_TOP + i*ROW_H + ROW_H/2)), str(m), font=f_num, fill=TEXT, anchor="mm")
-        d.text((px(COL_X[1]+260), px(TABLE_TOP + i*ROW_H + ROW_H/2)), str(ft), font=f_num, fill=(196, 212, 228, 255), anchor="mm")
+        d.text((px(COL_X[1]+260), px(TABLE_TOP + i*ROW_H + ROW_H/2)), str(ft), font=f_num, fill=(210, 224, 238, 255), anchor="mm")
 
 # vertical divider between m/ft
 for x in COL_X:
@@ -94,15 +94,15 @@ for x in COL_X:
 # footer
 FY = TABLE_TOP + 23*ROW_H + 16
 d.line([px(20), px(FY-8), px(740), px(FY-8)], fill=BORDER, width=px(1))
-d.text((px(20), px(FY+4)), "管制员以米制发布高度层指令，机组按本表换算英制高度层飞行 · 仅供模拟飞行参考", font=cjk(8.5), fill=(120, 140, 160, 255), anchor="lm")
+d.text((px(20), px(FY+4)), "管制员以米制发布高度层指令，机组按本表换算英制高度层飞行 · 仅供模拟飞行参考", font=cjk(9), fill=(132, 152, 172, 255), anchor="lm")
 
 img.save("data/table.png")
 print("table.png", img.size)
 
 # ---------------- ASCII atlas ----------------
 FONT_ASCII = "/System/Library/Fonts/Hiragino Sans GB.ttc"
-PIX = 44          # em pixels
-PAD = 10
+PIX = 72          # em pixels
+PAD = 12
 CELL = PIX + PAD*2
 chars = [chr(c) for c in range(32, 127)] + ["°", "·", "–"]
 # dedupe preserving order
