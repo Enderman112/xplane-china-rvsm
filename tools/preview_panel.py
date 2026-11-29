@@ -53,8 +53,9 @@ def render(path, hdg, alt_ft, fir, auto, dir_):
         rect(base, cx-10, 8, 20, 1, (53,195,232,140))
         idx = ord(sym) - 32
         text(base, cx - adv[idx]*15/2.0, 18, 15, sym, (217,237,255,255))
-    rect(base, colx+1, 92+1, 352-2, 38-2, (53,195,232,26))
-    rect(base, colx+1, 92+1, 352-2, 2, (53,195,232,140))
+    rect(base, colx+1, 92+1, 352-2, 38-2, (53,195,232,61))
+    rect(base, colx+1, 92+1, 352-2, 2, (53,195,232,242))
+    rect(base, colx+1, 92+38-2, 352-2, 1, (53,195,232,140))
     lv = [14900,13700,12500,11900,11300,10700,10100,9500,8900,8100,7500,6900,6300,5700,5100,4500,3900,3300,2700,2100,1500,900] if dir_ == 0 else [15500,14300,13100,12200,11600,11000,10400,9800,9200,8400,7800,7200,6600,6000,5400,4800,4200,3600,3000,2400,1800,1200,600]
     m = alt_ft * 0.3048
     best_i, best = 0, 1e9
@@ -63,10 +64,12 @@ def render(path, hdg, alt_ft, fir, auto, dir_):
         if d < best: best_i, best = i, d
     if best <= 150:
         y = 132 + best_i*22 + 1
-        rect(base, colx+1, y, 352-2, 22-1, (53,195,232,33))
-        rect(base, colx-6, y, 3, 22-1, (49,165,196,230))
+        rect(base, colx+1, y, 352-2, 22-1, (53,195,232,56))
+        rect(base, colx-6, y, 4, 22-1, (49,165,196,255))
+        rect(base, colx+1, y, 352-2, 1, (53,195,232,179))
 
-    text(base, 88, 74, 12.5, "%03d\u00b0" % (round(hdg) % 360))
+    hdg_color = (53,195,232,255) if best <= 150 else (255,255,255,255)
+    text(base, 88, 74, 12.5, "%03d\u00b0" % (round(hdg) % 360), hdg_color)
     text(base, 252, 74, 12.5, "%d m / %d ft" % (round(alt_ft*0.3048/10)*10, round(alt_ft/10)*10))
     text(base, 512, 74, 11.5, "000\u00b0-179\u00b0" if dir_ == 0 else "180\u00b0-359\u00b0", (230,242,255,255))
     foot = "FIR %s \u00b7 %s" % (fir, "AUTO" if auto else "MANUAL")
@@ -77,3 +80,4 @@ def render(path, hdg, alt_ft, fir, auto, dir_):
 
 render("../research/panel_preview_west.png", 256, 35100, "ZBPE", True, 1)
 render("../research/panel_preview_east.png", 92, 10700, "ZSHA", True, 0)
+render("docs/preview.png", 92, 10700, "ZSHA", True, 0)

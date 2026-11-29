@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -85,6 +86,20 @@ static float gWinH = (float)kUiH;
 static int panelW() { return (int)std::lround((float)kUiW * gZoom); }
 static int panelH() { return (int)std::lround((float)kUiH * gZoom); }
 
+// Highlight overlay. X-Plane 12.4.4 silently drops the colour quads this
+// plugin used to draw over the table, so the highlight is composed into an
+// RGBA texture and drawn through the same textured path as table.png.
+static const int kHiScale = 2;
+static Texture gHighlightTex;
+static std::vector<unsigned char> gHiPixels;
+static int gHiW = 0;
+static int gHiH = 0;
+static int gHiDir = 0;
+static int gHiRow = 0;
+static bool gHiRowOn = false;
+static bool gHiDirty = true;
+static bool gHiInit = false;
+
 static Texture gTableTex;
 static Texture gFontTex;
 static bool gTexturesTried = false;
@@ -151,6 +166,7 @@ static void ensureTextures() {
         items[i].tex->h = h;
         logLine((std::string("loaded ") + items[i].name).c_str());
     }
+
 }
 
 // ---------------------------------------------------------------------------
@@ -167,10 +183,11 @@ static void layoutForPanel() {
 
 static void rect(float x, float yTop, float w, float h,
                  float r, float g, float b, float a) {
+    // Match BetterPushback's proven path: let XPLMSetGraphicsState own the
+    // texture/blend state and never call glEnable/glBlendFunc here. Mixing
+    // direct GL state changes with X-Plane's cached state made these quads
+    // disappear in 12.4.4.
     XPLMSetGraphicsState(0, 0, 0, 0, 1, 0, 0);
-    glDisable(GL_TEXTURE_2D);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor4f(r, g, b, a);
     const float x0 = gOffX + x * gScale;
     const float y0 = gWinH - (gOffY + yTop * gScale);
@@ -182,6 +199,138 @@ static void rect(float x, float yTop, float w, float h,
     glVertex2f(x1, y0);
     glVertex2f(x0, y0);
     glEnd();
+}
+
+// ---------------------------------------------------------------------------
+// Highlight overlay texture
+
+static void hiFill(int x, int y, int w, int h,
+                   unsigned char r, unsigned char g, unsigned char b,
+                   unsigned char a) {
+    const int x0 = std::max(0, x * kHiScale);
+    const int y0 = std::max(0, y * kHiScale);
+    const int x1 = std::min(gHiW, (x + w) * kHiScale);
+    const int y1 = std::min(gHiH, (y + h) * kHiScale);
+    for (int yy = y0; yy < y1; ++yy) {
+        unsigned char* p = &gHiPixels[((size_t)yy * (size_t)gHiW +
+                                      (size_t)x0) * 4];
+        for (int xx = x0; xx < x1; ++xx) {
+            p[0] = r; p[1] = g; p[2] = b; p[3] = a;
+            p += 4;
+        }
+    }
+}
+
+static void computeHighlight(int& dir, int& row, bool& rowHighlight) {
+    dir = (gHeading >= 0.0f && gHeading < 180.0f) ? 0 : 1;
+    row = 0;
+    rowHighlight = false;
+    const RvsmLevel* levels = dir == 0 ? kEastLevels : kWestLevels;
+    const int count = dir == 0 ? 22 : 23;
+    if (gAltFt > 0.0) {
+        const double meters = gAltFt * 0.3048;
+        double best = 1e9;
+        for (int i = 0; i < count; ++i) {
+            const double diff = std::fabs((double)levels[i].meters - meters);
+            if (diff < best) { best = diff; row = i; }
+        }
+        rowHighlight = best <= 150.0;
+    }
+}
+
+static void buildHighlightPixels(int dir, int row, bool rowHighlight) {
+    if (gHiW == 0) {
+        gHiW = kUiW * kHiScale;
+        gHiH = kUiH * kHiScale;
+        gHiPixels.assign((size_t)gHiW * (size_t)gHiH * 4, 0);
+    } else {
+        std::fill(gHiPixels.begin(), gHiPixels.end(), 0);
+    }
+
+    const int col = kColX[dir];
+    hiFill(col + 1, kHeaderTop + 1, kColW - 2, kHeaderH - 2,
+           53, 195, 232, 61);
+    hiFill(col + 1, kHeaderTop + 1, kColW - 2, 2,
+           53, 195, 232, 242);
+    hiFill(col + 1, kHeaderTop + kHeaderH - 2, kColW - 2, 1,
+           53, 195, 232, 140);
+
+    if (rowHighlight) {
+        const int y = kTableTop + row * kRowH + 1;
+        hiFill(col + 1, y, kColW - 2, kRowH - 1, 53, 195, 232, 56);
+        hiFill(col - 6, y, 4, kRowH - 1, 49, 165, 196, 255);
+        hiFill(col + 1, y, kColW - 2, 1, 53, 195, 232, 179);
+    }
+    gHiDirty = true;
+}
+
+static void updateHighlight() {
+    int dir = 0, row = 0;
+    bool rowHighlight = false;
+    computeHighlight(dir, row, rowHighlight);
+    if (gHiInit && dir == gHiDir && row == gHiRow &&
+        rowHighlight == gHiRowOn) {
+        return;
+    }
+    buildHighlightPixels(dir, row, rowHighlight);
+    gHiDir = dir;
+    gHiRow = row;
+    gHiRowOn = rowHighlight;
+    gHiInit = true;
+
+    char dbg[160];
+    std::snprintf(dbg, sizeof(dbg),
+                  "highlight dir=%d heading=%.1f altFt=%.1f row=%d on=%d",
+                  dir, (double)gHeading, gAltFt, row,
+                  rowHighlight ? 1 : 0);
+    logLine(dbg);
+}
+
+static void uploadHighlightTexture() {
+    if (!gHiDirty || gHiW == 0) return;
+    XPLMSetGraphicsState(0, 1, 0, 0, 0, 0, 0);
+    if (!gHighlightTex.id) {
+        int id = 0;
+        XPLMGenerateTextureNumbers(&id, 1);
+        gHighlightTex.id = (unsigned int)id;
+        gHighlightTex.w = gHiW;
+        gHighlightTex.h = gHiH;
+        XPLMBindTexture2d(id, 0);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, gHiW, gHiH, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, gHiPixels.data());
+    } else {
+        XPLMBindTexture2d((int)gHighlightTex.id, 0);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, gHiW, gHiH, GL_RGBA,
+                        GL_UNSIGNED_BYTE, gHiPixels.data());
+    }
+    gHiDirty = false;
+}
+
+static void drawHighlightTexture() {
+    if (!gHighlightTex.id || gHiDirty) return;
+    XPLMSetGraphicsState(0, 1, 0, 0, 1, 0, 0);
+    XPLMBindTexture2d((int)gHighlightTex.id, 0);
+    glEnable(GL_TEXTURE_2D);
+    glColor4f(1, 1, 1, 1);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    const float x0 = gOffX;
+    const float x1 = gOffX + (float)kUiW * gScale;
+    const float yTop = gWinH - gOffY;
+    const float yBot = gWinH - (gOffY + (float)kUiH * gScale);
+    glBegin(GL_QUADS);
+    glTexCoord2f(0, 0); glVertex2f(x0, yTop);
+    glTexCoord2f(1, 0); glVertex2f(x1, yTop);
+    glTexCoord2f(1, 1); glVertex2f(x1, yBot);
+    glTexCoord2f(0, 1); glVertex2f(x0, yBot);
+    glEnd();
+    glDisable(GL_TEXTURE_2D);
 }
 
 static int nextGlyph(const char*& p) {
@@ -368,7 +517,7 @@ static void toggleUser() {
 static void drawOverlay() {
     if (!gVisible) return;
 
-    int dir = (gHeading >= 0.0f && gHeading < 180.0f) ? 0 : 1;
+    const int dir = gHiDir;
 
     // Zoom buttons in the title bar (X-Plane's macOS trackpad scroll does not
     // produce handleMouseWheelFunc events for plugin windows).
@@ -389,41 +538,14 @@ static void drawOverlay() {
              0.85f, 0.93f, 1.0f, 1.0f, plus);
     }
 
-    // Highlight the applicable heading column header.
-    rect((float)kColX[dir] + 1, (float)kHeaderTop + 1,
-         (float)kColW - 2, (float)kHeaderH - 2,
-         kAccent[0], kAccent[1], kAccent[2], 0.10f);
-    rect((float)kColX[dir] + 1, (float)kHeaderTop + 1,
-         (float)kColW - 2, 2.0f, kAccent[0], kAccent[1], kAccent[2], 0.55f);
-
-    // Highlight the nearest flight level, but only when the aircraft is close
-    // enough to it that the row is meaningful.
-    bool rowHighlight = false;
-    int row = 0;
-    const RvsmLevel* levels = dir == 0 ? kEastLevels : kWestLevels;
-    const int count = dir == 0 ? 22 : 23;
-    if (gAltFt > 0.0) {
-        const double meters = gAltFt * 0.3048;
-        double best = 1e9;
-        for (int i = 0; i < count; ++i) {
-            const double diff = std::fabs((double)levels[i].meters - meters);
-            if (diff < best) { best = diff; row = i; }
-        }
-        rowHighlight = best <= 150.0;
-    }
-    if (rowHighlight) {
-        const float y = (float)kTableTop + row * kRowH + 1;
-        rect((float)kColX[dir] + 1, y, (float)kColW - 2, (float)kRowH - 1,
-             kAccent[0], kAccent[1], kAccent[2], 0.13f);
-        rect((float)kColX[dir] - 6, y, 3.0f, (float)kRowH - 1,
-             49 / 255.0f, 165 / 255.0f, 196 / 255.0f, 0.9f);
-    }
-
     char buf[64];
     int hdg = (int)std::lround(gHeading) % 360;
     if (hdg < 0) hdg += 360;
     std::snprintf(buf, sizeof(buf), "%03d\u00b0", hdg);
-    text(88.0f, 74.0f, 12.5f, 1, 1, 1, 1, buf);
+    text(88.0f, 74.0f, 12.5f,
+         gHiRowOn ? kAccent[0] : 1.0f,
+         gHiRowOn ? kAccent[1] : 1.0f,
+         gHiRowOn ? kAccent[2] : 1.0f, 1.0f, buf);
 
     const long altM = std::lround(gAltFt * 0.3048 / 10.0) * 10;
     const long altFt = std::lround(gAltFt / 10.0) * 10;
@@ -447,6 +569,8 @@ static void drawWindow(XPLMWindowID /*window*/, void* /*refcon*/) {
     ensureTextures();
 
     layoutForPanel();
+    updateHighlight();
+    uploadHighlightTexture();
     const float w = gWinW;
     const float h = gWinH;
 
@@ -485,6 +609,7 @@ static void drawWindow(XPLMWindowID /*window*/, void* /*refcon*/) {
              "Missing data/table.png - reinstall the plugin");
     }
 
+    drawHighlightTexture();
     drawOverlay();
     glDisable(GL_TEXTURE_2D);
     glPopMatrix();
