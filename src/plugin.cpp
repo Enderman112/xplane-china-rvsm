@@ -58,6 +58,7 @@ static XPLMCommandRef gCommand = nullptr;
 static bool gVisible = false;
 static int gPanelLeft = 0;
 static int gPanelTop = 0;
+static int gPanelBottom = 0;
 static RvsmAutoState gAuto;
 static const FirInfo* gFir = nullptr;
 static float gHeading = 0.0f;
@@ -391,7 +392,7 @@ static int mouseCallback(XPLMWindowID /*window*/, int x, int y,
     const bool isGlobal =
         (std::abs(x - mx) <= 2 && std::abs(y - my) <= 2);
     const int lx = isGlobal ? x - gPanelLeft : x;
-    const int ly = isGlobal ? y - gPanelTop : y;
+    const int ly = isGlobal ? y - gPanelBottom : y;
     const float ux = (lx - gOffX) / gScale;
     const float uy = (float)kUiH - (ly - gOffY) / gScale;
 
@@ -531,6 +532,7 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     int top = sb + kUiH;
     gPanelLeft = left;
     gPanelTop = top;
+    gPanelBottom = top - kUiH;
 
     XPLMCreateWindow_t params;
     std::memset(&params, 0, sizeof(params));
