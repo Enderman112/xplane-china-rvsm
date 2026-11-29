@@ -11,7 +11,7 @@ X-Plane 12 插件：当模拟机在中国飞行情报区内飞行时，自动显
 - **手动调用**：菜单 Plugins → 中国 RVSM 高度层表（显示/隐藏），或把命令 ChinaRVSM/toggle 绑定到键盘快捷键。
 - **实时高亮**：按真航向选择 000°–179° 或 180°–359° 列并高亮列头；气压高度与当前方向某一配备层相差不超过 150 m 时，高亮该行。若当前高度不是该方向的配备层（例如西向飞行却在 10700 m），不会误高亮。
 - **面板信息**：真航向、气压高度（米/英尺）、适用航线角范围、当前 FIR 代码、AUTO/MANUAL 状态。
-- 完全离线：高度层与 FIR 边界均已编译进插件，贴图随插件附带。
+- 完全离线：高度层、FIR 边界与面板贴图均已嵌入 mac.xpl，不依赖插件目录下的外部文件。
 
 ## 高度层数据
 
@@ -45,10 +45,7 @@ XP_SDK="/path/to/SDK" ./build.sh
 
 ```
 <X-Plane 12>/Resources/plugins/ChinaRVSM/
-├── mac.xpl
-└── data/
-    ├── table.png
-    └── ascii.png
+└── mac.xpl
 ```
 
 启动 X-Plane 后插件自动加载。若 X-Plane 提示插件未签名，可在 macOS“隐私与安全性”中允许，或对 mac.xpl 执行 codesign --force --sign - mac.xpl。
@@ -60,7 +57,9 @@ XP_SDK="/path/to/SDK" ./build.sh
 - src/state.h：与 X-Plane 解耦的自动显示状态机；
 - src/rvsm_table_data.h：高度层数据；
 - src/ascii_font_data.h + data/ascii.png：ASCII/度数符号图集，用于绘制动态文字；
+- src/assets_embedded.h：由 gen_embedded.py 生成的 PNG 字节数组，运行时直接解码，避免插件路径问题；
 - tools/gen_assets.py：生成 table.png、ascii.png 与两个头文件（需 macOS 系统中文字体）；
+- tools/gen_embedded.py：把 table.png/ascii.png 嵌入为 assets_embedded.h；
 - tools/gen_airspace.py：从 FIR 边界数据生成 airspace_data.h；
 - tools/preview_panel.py：离线合成面板预览；
 - tests/test_logic.cpp：FIR 判定与自动状态机测试。

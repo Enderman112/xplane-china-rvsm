@@ -27,6 +27,7 @@
 #include "state.h"
 #include "rvsm_table_data.h"
 #include "ascii_font_data.h"
+#include "assets_embedded.h"
 
 // ---------------------------------------------------------------------------
 // Panel layout (boxels). The table background is pre-rendered at 2x into
@@ -53,7 +54,6 @@ static const FirInfo* gFir = nullptr;
 static float gHeading = 0.0f;
 static double gAltFt = 0.0;
 static bool gAirborne = false;
-static std::string gBaseDir;
 
 static Texture gTableTex;
 static Texture gFontTex;
@@ -82,18 +82,22 @@ static void ensureTextures() {
     gTexturesTried = true;
     stbi_set_flip_vertically_on_load(0);
 
-    struct Item { Texture* tex; const char* name; const char* file; };
+    struct Item {
+        Texture* tex;
+        const char* name;
+        const unsigned char* data;
+        unsigned int size;
+    };
     const Item items[2] = {
-        {&gTableTex, "table", "/data/table.png"},
-        {&gFontTex, "ascii", "/data/ascii.png"},
+        {&gTableTex, "table", kTablePng, kTablePngSize},
+        {&gFontTex, "ascii", kAsciiPng, kAsciiPngSize},
     };
     for (int i = 0; i < 2; ++i) {
-        std::string path = gBaseDir + items[i].file;
         int w = 0, h = 0, n = 0;
-        unsigned char* px = stbi_load(path.c_str(), &w, &h, &n, 4);
+        unsigned char* px = stbi_load_from_memory(
+            items[i].data, (int)items[i].size, &w, &h, &n, 4);
         if (!px) {
-            std::string m = std::string("failed to load ") + path;
-            logLine(m.c_str());
+            logLine((std::string("failed to decode ") + items[i].name).c_str());
             continue;
         }
         int id = 0;
@@ -110,8 +114,7 @@ static void ensureTextures() {
         items[i].tex->id = (unsigned int)id;
         items[i].tex->w = w;
         items[i].tex->h = h;
-        std::string m = std::string("loaded ") + items[i].name;
-        logLine(m.c_str());
+        logLine((std::string("loaded ") + items[i].name).c_str());
     }
 }
 
@@ -443,25 +446,12 @@ static int commandHandler(XPLMCommandRef, XPLMCommandPhase phase, void*) {
 // ---------------------------------------------------------------------------
 // Plugin lifecycle
 
-static void resolveBaseDir() {
-    char name[256] = {0};
-    char path[1024] = {0};
-    char sig[256] = {0};
-    char desc[256] = {0};
-    XPLMGetPluginInfo(XPLMGetMyID(), name, path, sig, desc);
-    std::string p(path);
-    const size_t slash = p.find_last_of('/');
-    gBaseDir = (slash == std::string::npos) ? std::string(".") : p.substr(0, slash);
-}
-
 PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     std::strcpy(outName, "China RVSM Flight Levels");
     std::strcpy(outSig, "cn.rvsm.flightlevels");
     std::strcpy(outDesc,
                 "Shows the CAAC RVSM metric flight level table when flying in "
                 "Chinese FIRs.");
-
-    resolveBaseDir();
 
     drLat = XPLMFindDataRef("sim/flightmodel/position/latitude");
     drLon = XPLMFindDataRef("sim/flightmodel/position/longitude");

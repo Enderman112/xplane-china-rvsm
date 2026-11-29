@@ -26,7 +26,6 @@ echo "== compiling plugin =="
   "$ROOT/src/plugin.cpp" "$ROOT/src/airspace.cpp" \
   -o "$OUT"
 
-cp -R "$ROOT/data" "$BUILD/"
 codesign --force --sign - "$OUT" >/dev/null 2>&1 || true
 echo "built $OUT"
 
@@ -36,6 +35,9 @@ if [[ "${TEST:-1}" == "1" ]]; then
     "$ROOT/tests/test_logic.cpp" "$ROOT/src/airspace.cpp" \
     -o "$BUILD/test_logic"
   "$BUILD/test_logic" | tail -3
+
+  "$CXX" -std=c++17 -O2 "$ROOT/tests/test_assets.cpp" -o "$BUILD/test_assets"
+  "$BUILD/test_assets"
 fi
 
 if [[ "$INSTALL" == "1" ]]; then
@@ -44,7 +46,6 @@ if [[ "$INSTALL" == "1" ]]; then
   mkdir -p "$DEST"
   cp "$OUT" "$DEST/mac.xpl"
   rm -rf "$DEST/data"
-  cp -R "$ROOT/data" "$DEST/data"
   echo "installed"
 else
   echo "INSTALL=0, skipped installation"
