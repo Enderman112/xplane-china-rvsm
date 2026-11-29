@@ -59,6 +59,19 @@ static bool gVisible = false;
 static int gPanelLeft = 0;
 static int gPanelTop = 0;
 static int gPanelBottom = 0;
+
+// Desired window geometry. X-Plane 12.4.4 does not reliably move a modern
+// window's drawing origin after creation, so dragging and zooming rebuild the
+// window at the new geometry instead of calling XPLMSetWindowGeometry().
+static int gWinLeft = 0;
+static int gWinTop = 0;
+static int gDesiredW = kUiW;
+static int gDesiredH = kUiH;
+static bool gRecreatePending = false;
+static bool gDragging = false;
+static bool gDragMoved = false;
+static int gDragDX = 0;
+static int gDragDY = 0;
 static RvsmAutoState gAuto;
 static const FirInfo* gFir = nullptr;
 static float gHeading = 0.0f;
@@ -246,6 +259,17 @@ static void text(float x, float centerY, float size,
 // Window visibility / panel state
 
 static void setPanelVisible(bool visible);
+static void drawWindow(XPLMWindowID window, void* refcon);
+static int mouseCallback(XPLMWindowID window, int x, int y,
+                         XPLMMouseStatus status, void* refcon);
+static void keyCallback(XPLMWindowID window, char inKey, XPLMKeyFlags flags,
+                        char virtualKey, void* refcon, int losingFocus);
+static XPLMCursorStatus cursorCallback(XPLMWindowID window, int x, int y,
+                                       void* refcon);
+static int wheelCallback(XPLMWindowID window, int x, int y, int wheel,
+                         int clicks, void* refcon);
+static int rightClickCallback(XPLMWindowID window, int x, int y,
+                              XPLMMouseStatus status, void* refcon);
 
 static void updateMenuCheck() {
     if (gMenu && gMenuItem >= 0) {
@@ -259,6 +283,57 @@ static void setPanelVisible(bool visible) {
     gVisible = visible;
     XPLMSetWindowIsVisible(gWindow, visible ? 1 : 0);
     updateMenuCheck();
+}
+
+static bool createPanelWindow() {
+    if (gWindow) {
+        XPLMDestroyWindow(gWindow);
+        gWindow = nullptr;
+    }
+    gPanelLeft = gWinLeft;
+    gPanelTop = gWinTop;
+    gPanelBottom = gWinTop - gDesiredH;
+
+    XPLMCreateWindow_t params;
+    std::memset(&params, 0, sizeof(params));
+    params.structSize = sizeof(params);
+    params.left = gWinLeft;
+    params.top = gWinTop;
+    params.right = gWinLeft + gDesiredW;
+    params.bottom = gWinTop - gDesiredH;
+    params.visible = gVisible ? 1 : 0;
+    params.drawWindowFunc = drawWindow;
+    params.handleMouseClickFunc = mouseCallback;
+    params.handleKeyFunc = keyCallback;
+    params.handleCursorFunc = cursorCallback;
+    params.handleMouseWheelFunc = wheelCallback;
+    params.handleRightClickFunc = rightClickCallback;
+    params.refcon = nullptr;
+    params.decorateAsFloatingWindow = xplm_WindowDecorationSelfDecorated;
+    params.layer = xplm_WindowLayerFloatingWindows;
+
+    gWindow = XPLMCreateWindowEx(&params);
+    if (!gWindow) {
+        logLine("could not create window");
+        return false;
+    }
+    XPLMSetWindowTitle(gWindow, "China RVSM");
+    XPLMSetWindowIsVisible(gWindow, gVisible ? 1 : 0);
+
+    char geomLog[256];
+    std::snprintf(geomLog, sizeof(geomLog),
+                  "window=%d,%d,%d,%d size=%dx%d visible=%d",
+                  gWinLeft, gWinTop, gWinLeft + gDesiredW,
+                  gWinTop - gDesiredH, gDesiredW, gDesiredH,
+                  gVisible ? 1 : 0);
+    logLine(geomLog);
+    return true;
+}
+
+static void recreatePanelWindow() {
+    if (createPanelWindow()) {
+        logLine("window recreated");
+    }
 }
 
 static void toggleUser() {
@@ -380,39 +455,80 @@ static void drawWindow(XPLMWindowID window, void* /*refcon*/) {
 
 static int mouseCallback(XPLMWindowID /*window*/, int x, int y,
                          XPLMMouseStatus status, void* /*refcon*/) {
-    // The panel is fixed at the bottom-left origin. X-Plane 12.4.4 updates a
-    // window's hit rectangle when XPLMSetWindowGeometry() moves it, but keeps
-    // its OpenGL drawing origin at the original place, so a moved window
-    // cannot be hit-tested reliably. Keeping it at the creation origin makes
-    // drawing and hit-testing agree.
-    layoutFor(kUiW, kUiH);
+    layoutFor(gDesiredW, gDesiredH);
 
     int mx = 0, my = 0;
     XPLMGetMouseLocationGlobal(&mx, &my);
     const bool isGlobal =
         (std::abs(x - mx) <= 2 && std::abs(y - my) <= 2);
-    const int lx = isGlobal ? x - gPanelLeft : x;
-    const int ly = isGlobal ? y - gPanelBottom : y;
-    const float ux = (lx - gOffX) / gScale;
-    const float uy = (float)kUiH - (ly - gOffY) / gScale;
+    const int gx = isGlobal ? x : gPanelLeft + x;
+    const int gy = isGlobal ? y : gPanelBottom + y;
+
+    auto toUi = [&](int originX, int originY, float& ux, float& uy) {
+        const int lx = gx - originX;
+        const int ly = gy - originY;
+        ux = (lx - gOffX) / gScale;
+        uy = (float)kUiH - (ly - gOffY) / gScale;
+    };
+    float ux = 0.0f, uy = 0.0f;
+    float fx = 0.0f, fy = 0.0f;
+    toUi(gPanelLeft, gPanelBottom, ux, uy);
+    toUi(0, 0, fx, fy);
 
     char dbg[256];
     std::snprintf(dbg, sizeof(dbg),
                   "mouse %s raw=%d,%d global=%d,%d origin=%d,%d "
-                  "local=%d,%d ui=%.1f,%.1f",
+                  "ui=%.1f,%.1f fallback=%.1f,%.1f",
                   isGlobal ? "global" : "local", x, y, mx, my,
-                  gPanelLeft, gPanelTop, lx, ly, ux, uy);
+                  gPanelLeft, gPanelTop, ux, uy, fx, fy);
     logLine(dbg);
 
-    if (status == xplm_MouseDown) {
-        // The baked close glyph is centred at (kUiW-25, 18) in UI space.
-        const float dx = ux - (float)(kUiW - 25);
-        const float dy = uy - 18.0f;
-        if (dx * dx + dy * dy <= 15 * 15) {
-            setPanelVisible(false);
-            rvsmOnUserHide(gAuto);
-            return 1;
+    // The baked close glyph is centred at (kUiW-25, 18) in UI space. Accept
+    // either mapping so a creation-origin mismatch cannot disable the button.
+    auto nearClose = [](float px, float py) {
+        const float dx = px - (float)(kUiW - 25);
+        const float dy = py - 18.0f;
+        return dx * dx + dy * dy <= 16 * 16;
+    };
+    if (status == xplm_MouseDown && (nearClose(ux, uy) || nearClose(fx, fy))) {
+        setPanelVisible(false);
+        rvsmOnUserHide(gAuto);
+        return 1;
+    }
+
+    // Use whichever mapping puts the cursor inside the panel for dragging.
+    float dxu = ux, dyu = uy;
+    if (ux < 0 || ux > kUiW || uy < 0 || uy > kUiH) {
+        dxu = fx;
+        dyu = fy;
+    }
+
+    if (status == xplm_MouseDown &&
+        dxu >= 0 && dxu <= kUiW && dyu <= kUiH && dyu >= kUiH - 36) {
+        gDragging = true;
+        gDragMoved = false;
+        gDragDX = gx - gPanelLeft;
+        gDragDY = gy - gPanelBottom;
+        return 1;
+    }
+    if (status == xplm_MouseDrag && gDragging) {
+        int nl = gx - gDragDX;
+        int nt = (gy - gDragDY) + gDesiredH;
+        int sl = 0, st = 0, sr = 0, sb = 0;
+        XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
+        nl = std::max(sl, std::min(nl, sr - gDesiredW));
+        nt = std::max(sb + gDesiredH, std::min(nt, st));
+        if (nl != gWinLeft || nt != gWinTop) {
+            gWinLeft = nl;
+            gWinTop = nt;
+            gDragMoved = true;
         }
+        return 1;
+    }
+    if (status == xplm_MouseUp && gDragging) {
+        gDragging = false;
+        if (gDragMoved) gRecreatePending = true;
+        return 1;
     }
     return 0;
 }
@@ -421,9 +537,27 @@ static XPLMCursorStatus cursorCallback(XPLMWindowID, int, int, void*) {
     return xplm_CursorDefault;
 }
 
-static int wheelCallback(XPLMWindowID, int, int, int, int, void*) {
-    // Window resizing is disabled for now: see mouseCallback().
-    return 0;
+static int wheelCallback(XPLMWindowID, int, int, int wheel, int, void*) {
+    if (wheel == 0) return 0;
+    const float factor = wheel > 0 ? 1.08f : 0.92f;
+    int nw = (int)std::lround((float)gDesiredW * factor);
+    nw = std::max(608, std::min(nw, 1216));
+    int nh = (int)std::lround((float)nw * (float)kUiH / (float)kUiW);
+    if (nw == gDesiredW && nh == gDesiredH) return 1;
+
+    const int cx = gWinLeft + gDesiredW / 2;
+    const int cy = (gWinTop - gDesiredH) + gDesiredH / 2;
+    gDesiredW = nw;
+    gDesiredH = nh;
+    gWinLeft = cx - gDesiredW / 2;
+    gWinTop = cy + gDesiredH / 2;
+
+    int sl = 0, st = 0, sr = 0, sb = 0;
+    XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
+    gWinLeft = std::max(sl, std::min(gWinLeft, sr - gDesiredW));
+    gWinTop = std::max(sb + gDesiredH, std::min(gWinTop, st));
+    gRecreatePending = true;
+    return 1;
 }
 
 static void keyCallback(XPLMWindowID, char, XPLMKeyFlags, char, void*, int) {}
@@ -482,6 +616,10 @@ static void updateState() {
 }
 
 static float flightLoopCallback(float, float, int, void*) {
+    if (gRecreatePending && !gDragging) {
+        gRecreatePending = false;
+        recreatePanelWindow();
+    }
     updateState();
     return 0.2f;
 }
@@ -524,49 +662,17 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
 
     int sl = 0, st = 0, sr = 0, sb = 0;
     XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
-    // The panel stays fixed at the bottom-left of X-Plane's desktop. Moving a
-    // modern window with XPLMSetWindowGeometry() on X-Plane 12.4.4 updates
-    // its hit rectangle but not its drawing origin, so the two only agree
-    // when the window is never moved.
-    int left = sl;
-    int top = sb + kUiH;
-    gPanelLeft = left;
-    gPanelTop = top;
-    gPanelBottom = top - kUiH;
-
-    XPLMCreateWindow_t params;
-    std::memset(&params, 0, sizeof(params));
-    params.structSize = sizeof(params);
-    params.left = left;
-    params.top = top;
-    params.right = left + kUiW;
-    params.bottom = top - kUiH;
-    params.visible = 0;
-    params.drawWindowFunc = drawWindow;
-    params.handleMouseClickFunc = mouseCallback;
-    params.handleKeyFunc = keyCallback;
-    params.handleCursorFunc = cursorCallback;
-    params.handleMouseWheelFunc = wheelCallback;
-    params.handleRightClickFunc = rightClickCallback;
-    params.refcon = nullptr;
-    params.decorateAsFloatingWindow = xplm_WindowDecorationSelfDecorated;
-    params.layer = xplm_WindowLayerFloatingWindows;
-
-    gWindow = XPLMCreateWindowEx(&params);
-    if (!gWindow) {
-        logLine("could not create window");
-        return 0;
-    }
-    int gw = 0, gt = 0, gr = 0, gb = 0;
-    XPLMGetWindowGeometry(gWindow, &gw, &gt, &gr, &gb);
-    char geomLog[256];
-    std::snprintf(geomLog, sizeof(geomLog),
-                  "screen=%d,%d,%d,%d requested=%d,%d,%d,%d actual=%d,%d,%d,%d",
-                  sl, st, sr, sb, left, top, left + kUiW, top - kUiH,
-                  gw, gt, gr, gb);
-    logLine(geomLog);
-    XPLMSetWindowTitle(gWindow, "China RVSM");
-    XPLMSetWindowIsVisible(gWindow, 0);
+    gDesiredW = kUiW;
+    gDesiredH = kUiH;
+    // Start slightly inboard of the bottom-left corner so a wrong creation
+    // origin is immediately visible in the log/screenshot. Dragging rebuilds
+    // the window instead of moving it, because X-Plane 12.4.4 keeps the
+    // drawing origin of a moved modern window at its old location.
+    gWinLeft = sl + 120;
+    gWinTop = sb + kUiH + 60;
+    if (gWinLeft + gDesiredW > sr) gWinLeft = sr - gDesiredW;
+    if (gWinTop > st) gWinTop = st;
+    if (!createPanelWindow()) return 0;
 
     gCommand = XPLMCreateCommand("ChinaRVSM/toggle",
                                  "Show or hide the China RVSM flight level table");
