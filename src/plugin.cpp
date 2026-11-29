@@ -27,6 +27,13 @@
 #include "state.h"
 #include "rvsm_table_data.h"
 #include "ascii_font_data.h"
+
+#ifndef GL_GENERATE_MIPMAP
+#define GL_GENERATE_MIPMAP 0x8191
+#endif
+#ifndef GL_GENERATE_MIPMAP_HINT
+#define GL_GENERATE_MIPMAP_HINT 0x8192
+#endif
 #include "assets_embedded.h"
 
 // ---------------------------------------------------------------------------
@@ -51,7 +58,6 @@ static XPLMCommandRef gCommand = nullptr;
 static bool gVisible = false;
 static int gPanelLeft = 0;
 static int gPanelTop = 0;
-static bool gUserMoved = false;
 static RvsmAutoState gAuto;
 static const FirInfo* gFir = nullptr;
 static float gHeading = 0.0f;
@@ -117,7 +123,10 @@ static void ensureTextures() {
         int id = 0;
         XPLMGenerateTextureNumbers(&id, 1);
         XPLMBindTexture2d(id, 0);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glHint(GL_GENERATE_MIPMAP_HINT, GL_NICEST);
+        glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                        GL_LINEAR_MIPMAP_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -248,12 +257,6 @@ static void setPanelVisible(bool visible) {
     if (!gWindow) return;
     gVisible = visible;
     XPLMSetWindowIsVisible(gWindow, visible ? 1 : 0);
-    if (visible && !gUserMoved) {
-        // X-Plane can ignore geometry requested while the window was hidden;
-        // re-apply it now that it is visible.
-        XPLMSetWindowGeometry(gWindow, gPanelLeft, gPanelTop,
-                              gPanelLeft + kUiW, gPanelTop - kUiH);
-    }
     updateMenuCheck();
 }
 
@@ -374,36 +377,30 @@ static void drawWindow(XPLMWindowID window, void* /*refcon*/) {
 // ---------------------------------------------------------------------------
 // Mouse: drag the panel by its title bar, close via the baked X glyph.
 
-static bool gDragging = false;
-static int gDragDX = 0;
-static int gDragDY = 0;
-
-static int mouseCallback(XPLMWindowID window, int x, int y,
+static int mouseCallback(XPLMWindowID /*window*/, int x, int y,
                          XPLMMouseStatus status, void* /*refcon*/) {
-    int wl = 0, wt = 0, wr = 0, wb = 0;
-    XPLMGetWindowGeometry(window, &wl, &wt, &wr, &wb);
-    const int ww = wr - wl;
-    const int wh = wt - wb;
-    layoutFor(ww, wh);
+    // The panel is fixed at the bottom-left origin. X-Plane 12.4.4 updates a
+    // window's hit rectangle when XPLMSetWindowGeometry() moves it, but keeps
+    // its OpenGL drawing origin at the original place, so a moved window
+    // cannot be hit-tested reliably. Keeping it at the creation origin makes
+    // drawing and hit-testing agree.
+    layoutFor(kUiW, kUiH);
 
-    // X-Plane's documentation says modern windows get global desktop boxels,
-    // but some builds hand back window-local boxels. Compare against the real
-    // global mouse location and accept whichever matches.
     int mx = 0, my = 0;
     XPLMGetMouseLocationGlobal(&mx, &my);
     const bool isGlobal =
         (std::abs(x - mx) <= 2 && std::abs(y - my) <= 2);
-    const int lx = isGlobal ? x - wl : x;
-    const int ly = isGlobal ? y - wb : y;
+    const int lx = isGlobal ? x - gPanelLeft : x;
+    const int ly = isGlobal ? y - gPanelTop : y;
     const float ux = (lx - gOffX) / gScale;
     const float uy = (float)kUiH - (ly - gOffY) / gScale;
 
     char dbg[256];
     std::snprintf(dbg, sizeof(dbg),
-                  "mouse %s raw=%d,%d global=%d,%d geom=%d,%d,%d,%d "
+                  "mouse %s raw=%d,%d global=%d,%d origin=%d,%d "
                   "local=%d,%d ui=%.1f,%.1f",
                   isGlobal ? "global" : "local", x, y, mx, my,
-                  wl, wt, wr, wb, lx, ly, ux, uy);
+                  gPanelLeft, gPanelTop, lx, ly, ux, uy);
     logLine(dbg);
 
     if (status == xplm_MouseDown) {
@@ -415,23 +412,6 @@ static int mouseCallback(XPLMWindowID window, int x, int y,
             rvsmOnUserHide(gAuto);
             return 1;
         }
-        if (uy <= (float)kTitleBarH) {
-            gDragging = true;
-            gDragDX = lx;
-            gDragDY = ly;
-            return 1;
-        }
-    } else if (status == xplm_MouseDrag && gDragging) {
-        XPLMGetMouseLocationGlobal(&mx, &my);
-        const int left = mx - gDragDX;
-        const int bottom = my - gDragDY;
-        XPLMSetWindowGeometry(window, left, bottom + wh, left + ww, bottom);
-        gUserMoved = true;
-        return 1;
-    } else if (status == xplm_MouseUp) {
-        const bool wasDragging = gDragging;
-        gDragging = false;
-        return wasDragging ? 1 : 0;
     }
     return 0;
 }
@@ -440,27 +420,9 @@ static XPLMCursorStatus cursorCallback(XPLMWindowID, int, int, void*) {
     return xplm_CursorDefault;
 }
 
-static int wheelCallback(XPLMWindowID window, int, int, int wheel,
-                         int clicks, void*) {
-    if (!gVisible || wheel != 0 || clicks == 0) return 0;
-
-    int wl = 0, wt = 0, wr = 0, wb = 0;
-    XPLMGetWindowGeometry(window, &wl, &wt, &wr, &wb);
-    const int oldW = wr - wl;
-    const int oldH = wt - wb;
-    const float factor = clicks > 0 ? 1.08f : 0.92f;
-    int newW = (int)std::lround((float)oldW * factor);
-    int newH = (int)std::lround((float)newW * (float)kUiH / (float)kUiW);
-    newW = std::max(608, std::min(1216, newW));
-    newH = std::max(552, std::min(1104, newH));
-    if (newW == oldW && newH == oldH) return 1;
-
-    const int cx = (wl + wr) / 2;
-    const int cy = (wt + wb) / 2;
-    XPLMSetWindowGeometry(window, cx - newW / 2, cy + newH / 2,
-                          cx + newW / 2, cy - newH / 2);
-    gUserMoved = true;
-    return 1;
+static int wheelCallback(XPLMWindowID, int, int, int, int, void*) {
+    // Window resizing is disabled for now: see mouseCallback().
+    return 0;
 }
 
 static void keyCallback(XPLMWindowID, char, XPLMKeyFlags, char, void*, int) {}
@@ -561,10 +523,10 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
 
     int sl = 0, st = 0, sr = 0, sb = 0;
     XPLMGetScreenBoundsGlobal(&sl, &st, &sr, &sb);
-    // Put the window at the bottom-left of X-Plane's desktop. Some
-    // multi-monitor/scaled setups ignore geometry requested for a hidden
-    // window and draw it at (0,0); asking for exactly that makes drawing and
-    // hit-testing agree. The panel can be dragged from its title bar later.
+    // The panel stays fixed at the bottom-left of X-Plane's desktop. Moving a
+    // modern window with XPLMSetWindowGeometry() on X-Plane 12.4.4 updates
+    // its hit rectangle but not its drawing origin, so the two only agree
+    // when the window is never moved.
     int left = sl;
     int top = sb + kUiH;
     gPanelLeft = left;
@@ -577,8 +539,7 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     params.top = top;
     params.right = left + kUiW;
     params.bottom = top - kUiH;
-    // Create visible once so X-Plane realises the geometry, then hide below.
-    params.visible = 1;
+    params.visible = 0;
     params.drawWindowFunc = drawWindow;
     params.handleMouseClickFunc = mouseCallback;
     params.handleKeyFunc = keyCallback;
@@ -586,8 +547,7 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
     params.handleMouseWheelFunc = wheelCallback;
     params.handleRightClickFunc = rightClickCallback;
     params.refcon = nullptr;
-    params.decorateAsFloatingWindow =
-        xplm_WindowDecorationSelfDecoratedResizable;
+    params.decorateAsFloatingWindow = xplm_WindowDecorationSelfDecorated;
     params.layer = xplm_WindowLayerFloatingWindows;
 
     gWindow = XPLMCreateWindowEx(&params);
@@ -595,11 +555,6 @@ PLUGIN_API int XPluginStart(char* outName, char* outSig, char* outDesc) {
         logLine("could not create window");
         return 0;
     }
-    XPLMSetWindowPositioningMode(gWindow, xplm_WindowPositionFree, -1);
-    XPLMSetWindowResizingLimits(gWindow, 608, 552, 1216, 1104);
-    // Setting the positioning mode can re-centre the window, so set the
-    // geometry afterwards.
-    XPLMSetWindowGeometry(gWindow, left, top, left + kUiW, top - kUiH);
     int gw = 0, gt = 0, gr = 0, gb = 0;
     XPLMGetWindowGeometry(gWindow, &gw, &gt, &gr, &gb);
     char geomLog[256];
