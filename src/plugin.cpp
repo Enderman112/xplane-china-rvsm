@@ -1,5 +1,12 @@
 #define GL_SILENCE_DEPRECATION 1
 
+// The SDK headers pull in <windows.h> before our platform block, so keep the
+// min/max macros out of the way from the very first include.
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
